@@ -3,3 +3,6 @@ dist/
 .openai/hosting.json
 .env
 .env.*
+reader/.openai/hosting.json
+.dev.vars
+.dev.vars.*

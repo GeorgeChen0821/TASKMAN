@@ -193,7 +193,7 @@ async function executeQ(bucket,path,name,a){
  return {dashboard:board.name,version:saved?.etag||doc.etag,preview:!!a.preview,saved:!!saved,
   changeCount:changes.length,skipped,changes:changes.slice(0,60)}
 }
-async function handleMcp(req,bucket,path){
+async function handleMcp(req,bucket,path,env){
  if(req.method!=='POST')return response(405)
  if(req.headers.get('Sec-Fetch-Site')==='cross-site'||!/^application\/json(?:;|$)/i.test(req.headers.get('Content-Type')||''))return response(403)
  const body=await req.text()
@@ -213,6 +213,7 @@ async function handleMcp(req,bucket,path){
  if(rpc.id==null)return error(-32600,'Request id required')
  try{
   const result=await executeQ(bucket,path,rpc.params?.name,rpc.params?.arguments??{})
+  if(result.saved&&!await syncViews(env,path))result.shareWarning='分享页更新失败，请在分享窗口重试'
   return ok({content:[{type:'text',text:JSON.stringify(result)}]})
  }catch(e){
   return ok({isError:true,content:[{type:'text',text:e instanceof QError?e.message:'无法确认操作结果，请重新读取看板核对'}]})

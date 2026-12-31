@@ -189,6 +189,8 @@ dialog .favorite svg{width:19px;height:19px}
 dialog .favorite:hover{color:#ab6b00;background:#fff5d9}
 .meta .date,.listrow .date,.subtime{font-variant-numeric:tabular-nums;flex-shrink:0}
 .listrow .date.red{color:var(--alert)}
+.date.dueToday,.listrow .date.dueToday,.subtime.dueToday{color:#c19aff}
+.date.overdue,.listrow .date.overdue,.subtime.overdue{color:#ff4f58}
 .date.yellow,.listrow .date.yellow,.subtime.yellow{color:#ffda5c}
 @media(max-width:1190px){.meta{gap:5px;font-size:12px}.meta .disclose{gap:4px}}
 @media(max-width:450px){
@@ -221,6 +223,8 @@ dialog .favorite:hover{color:#ab6b00;background:#fff5d9}
  .sublist .sub:hover .subtime{color:#e7f8ce}
  .sublist .sub:hover .subtime.yellow{color:#ffe78f}
  .sublist .sub:hover .subtime.red{color:#ffada9}
+ .sublist .sub:hover .subtime.dueToday{color:#d6baff}
+ .sublist .sub:hover .subtime.overdue{color:#ff727a}
 }
 
 /* The editor, search and settings share a light surface over the dark board. */
@@ -448,3 +452,26 @@ dialog .peerToggle:is(:hover,[aria-expanded=true]),dialog .peerToggle:is(:hover,
  dialog .peerRow .detailLink .status svg{display:inline-block}
  .peerRow .icon{width:32px;height:36px}
 }
+
+.heading .shareButton{flex:none}
+@media(max-width:770px){
+ .heading .shareButton{height:35px;width:35px;padding:0}
+ .shareButton span{display:none}
+ .heading>.grow{display:none}
+ .heading .dashboardTitle{flex:1}
+ .heading>.icon{flex:none}
+}
+dialog:has(#sharePanel){width:min(500px,94vw)}
+.sharedName{font-size:17px}
+.sharedName svg{color:#66882f}
+#sharePanel{border-top:1px solid var(--edge);margin-top:18px;padding-top:16px;color:var(--muted);font-size:14px}
+#sharePanel>.soft,#sharePanel>.primary{display:flex;margin:14px 0 0 auto}
+.shareState{color:#455938;font-weight:550}
+.shareCopy{margin:12px 0 16px}
+.shareCopy .field{margin:0;font-size:14px;min-height:37px;flex:1;background:#f5f7f9}
+.shareCopy button{flex:none}
+.shareOps{margin-top:15px;gap:14px;flex-wrap:wrap}
+.shareOps .action,.shareOps a{display:inline-flex;gap:5px;align-items:center;text-decoration:none;padding:0;height:30px;font-size:14px;font-weight:500}
+.shareOps a{color:#4a6027}
+.shareOps .danger{margin-left:auto}
+.shareOps .danger:hover{color:#ac2430}

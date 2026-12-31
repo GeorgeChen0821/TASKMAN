@@ -129,8 +129,7 @@ function sidebar(){
  ${Object.entries(scopes).slice(1).map(([k,[name,ic]])=>nav(k,name,I(ic),count[k])).join('')}
  <div class="projects"><div class="section row between">项目分类${btn('project','新建分类','Plus')}</div>
  ${data.projects.map(p=>nav(p.id,p.name,`<span class="sq" style="--t:${p.color}"></span>`,active().filter(t=>t.project===p.id).length)).join('')}</div></div>
- <button class="nav" data-a="settings">${I('Settings')}工作区设置</button>
- <button class="foot row" data-a="settings"><span class="avatar">Q</span><span class="grow"><b>@Q Studio</b><small>个人工作区</small></span>${I('Ellipsis')}</button></aside>`
+ <button class="foot row" data-a="settings" title="工作区设置" aria-label="@Q Studio 个人工作区设置"><span class="avatar">Q</span><span class="grow"><b>@Q Studio</b><small>个人工作区</small></span>${I('Ellipsis')}</button></aside>`
 }
 function status(code){
  const i=groupStatus(code)
@@ -138,6 +137,9 @@ function status(code){
 }
 function dueTone(date,done){
  if(!date||done)return ''
+ const today=day()
+ if(date<today)return 'overdue'
+ if(date===today)return 'dueToday'
  return date<=day(2)?'red':date<=day(5)?'yellow':''
 }
 function deadline(t){
@@ -288,6 +290,7 @@ function render(){
  <div class="dashboardTitle"><button data-a="workspace" class="crumb" aria-label="切换 Dashboard">工作空间 ${I('ChevronRight')}${scope==='all'?'':`<span class="clip">${esc(current.name)}</span>${I('ChevronRight')}`}</button>
  <h1 class="clip" title="${esc(title)}">${esc(title)}</h1></div>${proj(scope)?btn('project:'+scope,'修改分类','Pencil'):''}
  <span class="grow"></span><span class="row saved" role="status">${syncLabel()}</span>
+ <button class="soft shareButton" data-a="share:${current.id}" title="分享看板" aria-label="分享看板">${I('Share')}<span>分享</span></button>
  ${scope==='archive'?'':`<button class="primary" data-a="new:1">${I('Plus')}新建任务</button>`}</div>
  ${workspace.dashboards.length===1&&!data.tasks.length&&scope==='all'?`<div class="startCloud row">
  <span class="grow">从原看板迁移？在原页面的「工作区设置」导出备份，再导入这里。</span>
@@ -1103,7 +1106,13 @@ $('#import').onchange=async e=>{
     workspace.dashboards.push(imported);activate(imported,true)
    })
   }else{
-   confirmAction('导入备份','将使用备份中的 '+incoming.dashboards.length+' 个 Dashboard 替换整个工作空间。建议先导出当前数据。',()=>{
+   confirmAction('导入备份','将使用备份中的 '+incoming.dashboards.length+' 个 Dashboard 替换整个工作空间，已有分享链接将失效。建议先导出当前数据。',()=>{
+    // Never publish a restored document at an older dashboard's shared URL.
+    for(const board of incoming.dashboards){
+     const selected=board.id===incoming.current
+     board.id=uid()
+     if(selected)incoming.current=board.id
+    }
     loadWorkspace(incoming);activate(current,true)
    })
   }
@@ -1274,9 +1283,10 @@ document.addEventListener('click',e=>{
   workspace.dashboards.push(board);activate(board,true)
  })
  case 'boardMenu':
-  menu(el,[['dashboard:'+id,'重命名','Pencil'],null,['deleteBoard:'+id,'删除 Dashboard','Trash2']])
+  menu(el,[['share:'+id,'分享看板','Share'],['dashboard:'+id,'重命名','Pencil'],null,['deleteBoard:'+id,'删除 Dashboard','Trash2']])
   pop.querySelector('button').focus({preventScroll:true})
   return
+ case 'share':return shareDashboard(id)
  case 'deleteBoard':return confirmBoardDeletion(id)
  case 'workspace':return workspaceHome()
  case 'dashboard':return editDashboard(workspace.dashboards.find(b=>b.id===id))
