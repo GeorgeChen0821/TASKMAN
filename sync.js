@@ -5,6 +5,7 @@ const bar=document.createElement('div')
 bar.id='syncBar'
 bar.setAttribute('role','status')
 document.body.append(bar)
+let shareFailed=false
 function syncLabel(){
  if(problem)return I('AlertCircle')+'同步暂停'
  return I('CloudCheck')+(writing||pending!==null?'正在保存…':'已连接云端')
@@ -15,6 +16,16 @@ function paintSync(){
  bar.innerHTML=problem?`<span>${esc(problem)}</span>
  <button type="button" data-a="export">导出当前备份</button>
  <button type="button" id="recover">${problem===conflict?'载入云端版本':'重试'}</button>`:''
+ if(!problem&&shareFailed){
+  bar.innerHTML='<span>工作空间已保存，分享页可能仍显示旧内容。</span><button type="button" id="retryShare">重试同步分享页</button>'
+  $('#retryShare').onclick=async e=>{
+   e.target.disabled=true
+   try{
+    const res=await fetch('/api/share',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'retry'}),signal:AbortSignal.timeout(18000)})
+    if(res.ok)shareFailed=false
+   }catch{}finally{paintSync()}
+  }
+ }
  if(problem)$('#recover').onclick=()=>{
   if(problem===conflict){
    if(!confirm('载入云端版本会放弃本页未同步的改动。请先导出当前备份。确定继续？'))return
@@ -44,6 +55,7 @@ async function flush(){
    const result=await res.json()
    if(!result.version)throw Error()
    revision=result.version;base=body
+   shareFailed=result.shared===false
    if(pending===body)pending=null
   }
  }catch{problem='改动暂未保存到云端，请保持本页打开。'}

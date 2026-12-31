@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#121315">
+<meta name="robots" content="noindex,nofollow">
+<title>只读看板 · Q Workspace</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#121315;color:#f4f4f6;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;--lime:#c2f76a;--muted:#a7a9b4;--edge:#303136;color-scheme:dark}
+header{border-bottom:1px solid #28292d}main,nav{max-width:1570px;margin:auto;padding:0 clamp(18px,4vw,64px)}
+nav,.bar,.line,h2,.meta,summary{display:flex;align-items:center;gap:10px}
+nav{height:70px;font-size:18px;font-weight:650;letter-spacing:-.5px}svg{width:29px;fill:var(--lime)}
+.badge{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500;letter-spacing:0;color:#cff397;background:#23291f;border:1px solid #394431;padding:4px 10px;border-radius:8px;margin-left:auto}
+.badge svg{width:16px;fill:none;stroke:currentColor;stroke-width:1.7}
+main{padding-bottom:60px}.bar{margin:32px 0 28px;flex-wrap:wrap;justify-content:space-between}
+h1{margin:0;font-size:clamp(25px,3.4vw,34px);letter-spacing:-.7px;line-height:1.3;overflow-wrap:anywhere}
+h2{font-size:17px;margin:0 0 18px;gap:9px}h2:before{content:"";width:14px;height:14px;border:2px solid #ffbb50;border-radius:100%;background:linear-gradient(90deg,transparent 50%,#ffbb50 50%)}
+.finished h2:before{content:"✓";background:#66d6a2;color:#122a20;font-size:12px;text-align:center;line-height:14px;font-weight:800;border-color:#66d6a2}
+.count{background:#26272b;border-radius:6px;padding:1px 8px;color:#bdbfc9;font-weight:500;font-size:14px}
+button{background:transparent;color:#c7c9d2;border:1px solid #37383e;border-radius:8px;cursor:pointer;font:inherit;padding:7px 12px;font-size:14px}button:hover,summary:hover{color:var(--lime)}
+#board{display:grid;grid-template-columns:2fr 1fr;gap:24px}section{min-width:0}.finished{padding-left:24px;border-left:1px solid #292a2f}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.finished .cards{grid-template-columns:minmax(0,1fr)}
+article{border:1px solid var(--edge);border-radius:15px;padding:17px 18px;background:#202125;overflow-wrap:anywhere}
+h3{font-size:16px;margin:0 0 13px;letter-spacing:-.2px}.meta{justify-content:space-between;flex-wrap:wrap;min-height:22px;font-size:13px;color:var(--muted)}
+details{margin-top:12px}summary{cursor:pointer;list-style:none;user-select:none;font-size:14px;font-weight:500;color:#cbced8}
+summary::-webkit-details-marker{display:none}summary:after{content:"";border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);width:6px;height:6px;margin:-3px 3px 0 1px}
+details[open]>summary:after{transform:rotate(225deg);margin-top:3px}
+.track{flex:1;margin-right:8px;background:#3b3c42;border-radius:8px;height:4px;overflow:hidden}.track i{display:block;background:var(--lime);height:100%;border-radius:8px}
+ul{list-style:none;padding:0;margin:10px 0 0}li{padding:7px 0;color:#dadce3;font-size:14px}
+li details{margin:0 0 0 25px}li ul{border-left:1px solid #424348;padding-left:12px}
+.line span{flex:1;min-width:0}.line:before{display:block;content:"";width:13px;height:13px;border-radius:5px;border:1.5px solid #82848e;flex:none}
+.done span{color:#90929d;text-decoration:line-through}.done:before{content:"✓";background:var(--lime);border-color:var(--lime);color:#141712;text-align:center;font:bold 12px/13px system-ui}
+time{font-size:13px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.late{color:#ff4f58}.today{color:#c19aff}.soon{color:#ff8781}.near{color:#ffda5c}.empty,#notice{color:var(--muted);font-size:14px}.empty{grid-column:1/-1;padding:24px;text-align:center;border:1px dashed #36383d;border-radius:13px}
+#notice{text-align:center;margin:14vh auto 0}#notice:empty{display:none}#notice button{margin:18px auto;display:block}
+@media(max-width:1040px){#board{grid-template-columns:1fr 1fr}.cards{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:710px){nav{height:60px;font-size:16px}#board{display:block}.finished{border:0;border-top:1px solid #2a2c30;margin-top:28px;padding:22px 0 0}.bar{margin:22px 0}.cards{gap:13px}.bar button{font-size:13px;padding:6px 9px}article{padding:16px}h2{margin-bottom:14px}}
+</style>
+<header><nav><svg viewBox="0 0 36 36" aria-hidden="true"><path fill-rule="evenodd" d="M17 2a15.5 15.5 0 1 0 0 31 15.5 15.5 0 0 0 0-31m0 7a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17"/><path d="M17 19h9l10 15h-9z" stroke="#121315" stroke-width="1.5"/></svg>Workspace<span class="badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>仅供浏览</span></nav></header>
+<main><div id="notice" role="status">正在读取看板…</div><div id="content" hidden><div class="bar"><h1></h1><button type="button" id="toggle">展开全部</button></div><div id="board"></div></div></main>
+<script>
+const $=s=>document.querySelector(s)
+const token=location.hash.slice(1)
+const make=(tag,cls='',text='')=>{const el=document.createElement(tag);el.className=cls;el.textContent=text;return el}
+let loading=false,last='',opened=new Set(),data
+function today(){
+ const d=new Date()
+ return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())
+}
+function date(d,done,prefix=''){
+ if(!d)return make('span')
+ const n=(Date.parse(d)-today())/86400000
+ const text=n<0||n>7?d.replaceAll('-','/'):['今天','明天','后天'][n]||n+'天后'
+ const el=make('time',done?'':n<0?'late':n===0?'today':n<=2?'soon':n<=5?'near':'',prefix+text)
+ el.dateTime=d;el.title=d.replaceAll('-','/');return el
+}
+function children(t,finished){
+ const details=make('details'),sum=make('summary'),ul=make('ul')
+ const count=t.subs.filter(s=>s.done).length
+ const track=make('span','track'),fill=make('i')
+ fill.style.width=count/t.subs.length*100+'%';track.append(fill)
+ sum.append(track,make('span','',count+' / '+t.subs.length))
+ sum.setAttribute('aria-label','子任务，完成 '+count+' / '+t.subs.length)
+ details.dataset.key=t.key;details.open=opened.has(t.key)
+ details.append(sum,ul)
+ for(const sub of t.subs){
+  const li=make('li'),row=make('div','line'+(sub.done?' done':''))
+  row.append(make('span','',sub.title),date(sub.due,finished||sub.done))
+  li.append(row)
+  if(sub.subs.length)li.append(children(sub,finished||sub.done))
+  ul.append(li)
+ }
+ return details
+}
+function render(){
+ $('#content').hidden=false;$('#notice').replaceChildren()
+ document.title=data.name+' · 只读看板'
+ $('h1').textContent=data.name
+ $('#board').replaceChildren()
+ for(const done of [false,true]){
+  const group=make('section',done?'finished':''),cards=make('div','cards')
+  const tasks=data.tasks.filter(t=>t.done===done)
+  const h=make('h2','',done?'已完成':'进行中')
+  h.append(make('span','count',tasks.length))
+  group.append(h,cards)
+  for(const t of tasks){
+   const card=make('article')
+   card.append(make('h3','',t.title))
+   if(t.due)card.append(date(t.due,t.done,'Deadline '))
+   if(t.subs.length)card.append(children(t,t.done))
+   cards.append(card)
+  }
+  if(!tasks.length)cards.append(make('div','empty','暂无任务'))
+  $('#board').append(group)
+ }
+ updateToggle()
+}
+function updateToggle(){
+ const items=[...document.querySelectorAll('details')]
+ opened=new Set(items.filter(el=>el.open).map(el=>el.dataset.key))
+ $('#toggle').hidden=!items.length
+ $('#toggle').textContent=opened.size===items.length?'收起全部':'展开全部'
+}
+$('#board').addEventListener('toggle',updateToggle,true)
+$('#toggle').onclick=()=>{
+ const open=$('#toggle').textContent==='展开全部'
+ document.querySelectorAll('details').forEach(el=>el.open=open);updateToggle()
+}
+function stop(message,retry){
+ $('#content').hidden=true;$('#board').replaceChildren();$('h1').textContent=''
+ document.title='只读看板 · Q Workspace';last='';data=null
+ $('#notice').textContent=message
+ if(retry){const b=make('button','','重新加载');b.onclick=load;$('#notice').append(b)}
+}
+async function load(){
+ if(loading)return
+ if(!/^[0-9a-f]{64}$/.test(token))return stop('请使用完整的看板分享链接打开。')
+ loading=true
+ try{
+  const res=await fetch('/view',{headers:{'X-View-Key':token},cache:'no-store',signal:AbortSignal.timeout(15000)})
+  if(res.status===404)return stop('链接无效或分享已停止。')
+  if(!res.ok)throw Error()
+  const raw=await res.text(),key=today()+raw
+  if(last!==key){data=JSON.parse(raw);render();last=key}
+ }catch{stop('暂时无法读取看板，请检查网络。',true)}
+ finally{loading=false}
+}
+window.addEventListener('hashchange',()=>location.reload())
+window.addEventListener('pageshow',e=>{if(e.persisted)load()})
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()})
+setInterval(()=>{if(!document.hidden)load()},30000)
+load()
+</script>
+</html>

@@ -15,9 +15,10 @@ export default {
   })
   const path='workspaces/'+encodeURIComponent(user)+'.json'
   const bucket=env.BUCKET
-  if(url.pathname==='/mcp')return handleMcp(req,bucket,path)
-  if(url.pathname!=='/api/workspace')return response(404)
+  if(url.pathname==='/mcp')return handleMcp(req,bucket,path,env)
   try{
+   if(url.pathname==='/api/share')return await manageShare(req,env,path)
+   if(url.pathname!=='/api/workspace')return response(404)
    if(req.method==='GET'){
     const current=req.headers.get('X-Workspace-Version')
     if(current){
@@ -40,7 +41,9 @@ export default {
      ||value.dashboards.some(b=>!Array.isArray(b?.content?.tasks)||!b.content.projects?.length))return response(400)
    const onlyIf=version==='empty'?{etagDoesNotMatch:'*'}:{etagMatches:version}
    const result=await bucket.put(path,raw,{onlyIf,httpMetadata:{contentType:'application/json'}})
-   return result?response(200,JSON.stringify({version:result.etag}),json):response(409)
+   if(!result)return response(409)
+   const shared=await syncViews(env,path)
+   return response(200,JSON.stringify({version:result.etag,shared}),json)
   }catch{return response(503)}
  }
 }

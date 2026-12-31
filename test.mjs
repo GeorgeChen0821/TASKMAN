@@ -135,6 +135,10 @@ test('deadline quick view groups actionable dates once and keeps normal status l
  scope='today'
  const task=(n,status=0)=>({...data.tasks[0],id:uid(),due:n===null?'':day(n),status,subs:[]})
  const items=[-1,0,1,3,4,6,7,8,12].map(n=>task(n))
+ assert.equal(items.map(t=>dueTone(t.due,false)).join(','),'overdue,dueToday,red,yellow,yellow,,,,')
+ assert.equal(dueTone(day(-1),true),'')
+ assert.equal(dueTone(day(),true),'')
+ assert.equal(dueTone('',false),'')
  assert.equal(items.map(laneFor).join(','),'3,2,2,2,1,1,1,0,0')
  const parent=task(8,1),child=task(1)
  parent.subs=[taskRow(child)]
@@ -803,4 +807,90 @@ test('legacy pending and active tasks share a two-column lane with one header an
   assert.equal(items('.activeCards').length,0)
   assert.equal(items('.card').length,5)
  }finally{w.close()}
+})
+
+test('sharing requires an explicit scoped grant, sends only visible task fields, and revokes on delete',async t=>{
+ const env={BUCKET:memory(),SHARE_WRITER:'private-test-value',SHARE_READER_ORIGIN:'https://reader.example.test'}
+ const sent=[]
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+  assert.equal(url,'https://reader.example.test/publish')
+  assert.equal(options.headers['X-Share-Writer'],env.SHARE_WRITER)
+  const body=JSON.parse(options.body)
+  sent.push({token:options.headers['X-View-Key'],...body})
+  return new Response(body.revoked?'stopped':'saved')
+ })
+ const send=(path,method,body,user='alice',origin='https://example.test')=>worker.fetch(new Request('https://example.test/api/'+path,{
+  method,headers:{'Content-Type':'application/json','X-Workspace-Version':version,'oai-authenticated-user-id':user,Origin:origin},body:JSON.stringify(body)}),env)
+ let version='empty'
+ const task={id:'a',title:'Active',due:'2027-01-02',status:1,notes:'PRIVATE',images:['PRIVATE'],subs:[{name:'Sub',taskId:'b',done:false}]}
+ const data={version:2,current:'main',dashboards:[
+  {id:'main',name:'Shared',content:{projects:[{name:'PRIVATE'}],tasks:[task,
+   {...task,id:'b',title:'Sub',subs:[{name:'Nested',done:true}]},
+   {...task,id:'c',title:'PRIVATE',archived:true,subs:[]}]}},
+  {id:'other',name:'PRIVATE',content:{projects:[{}],tasks:[]}}]}
+ const save=async()=>{version=(await (await send('workspace','PUT',data)).json()).version}
+ const share=(action,...args)=>send('share','POST',{action,id:'main',version},...args)
+ await save()
+ assert.deepEqual(await (await share('get')).json(),{})
+ assert.equal((await share('start','')).status,401)
+ assert.equal((await share('start','bob')).status,409)
+ assert.equal((await share('start','alice','https://untrusted.test')).status,403)
+ assert.equal(sent.length,0)
+ const first=await (await share('start')).json()
+ const link=new URL(first.url)
+ assert.equal(link.hash.slice(1),sent[0].token)
+ assert.equal(sent[0].board.tasks.length,1)
+ assert.equal(sent[0].board.tasks[0].subs[0].subs[0].title,'Nested')
+ assert.ok(!JSON.stringify(sent).includes('PRIVATE'))
+ assert.equal((await (await share('get')).json()).url,first.url)
+ task.title='Changed'
+ await save()
+ assert.equal(sent.at(-1).board.tasks[0].title,'Changed')
+ assert.equal(sent.at(-1).token,sent[0].token)
+ assert.equal((await share('stop')).status,200)
+ assert.equal(sent.at(-1).revoked,true)
+ assert.deepEqual(await (await share('get')).json(),{})
+ const second=await (await share('start')).json()
+ assert.notEqual(second.url,first.url)
+ data.dashboards.shift();data.current='other'
+ await save()
+ assert.equal(sent.at(-1).revoked,true)
+ assert.equal(sent.at(-1).token,new URL(second.url).hash.slice(1))
+})
+
+test('mobile and desktop share controls create, copy and stop only the selected board link',async()=>{
+ const html=await (await call('me',undefined,undefined,'/')).text()
+ for(const desktop of [false,true]){
+  const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.test/'})
+  const w=dom.window
+  try{
+   let copied=''
+   const url='https://example.test/#test'
+   const requests=[]
+   w.matchMedia=()=>({matches:desktop})
+   w.structuredClone=structuredClone
+   w.AbortSignal=AbortSignal
+   w.confirm=()=>true
+   w.navigator.clipboard={writeText:async str=>{copied=str}}
+   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+   w.HTMLDialogElement.prototype.close=function(){this.open=false}
+   w.fetch=async (path,opts)=>{
+    if(path==='/api/workspace')return new Response(value,{headers:{'X-Workspace-Version':'test'}})
+    const body=JSON.parse(opts.body)
+    requests.push(body.action+':'+body.id)
+    return Response.json(body.action==='start'?{url}:{})
+   }
+   w.eval(w.document.querySelector('script').textContent)
+   await tick()
+   const q=s=>w.document.querySelector(s)
+   q('.heading .shareButton').click();await tick()
+   assert.deepEqual(requests,['get:main'])
+   q('#sharePanel .primary').click();await tick()
+   q('.shareCopy button').click();await tick()
+   assert.equal(copied,url)
+   q('.shareOps .danger').click();await tick()
+   assert.equal(q('.shareCopy'),null)
+   assert.deepEqual(requests,['get:main','start:main','stop:main'])
+  }finally{w.close()}
+ }
 })
