@@ -1,0 +1,1 @@
+{"name":"q-workspace-cloud","private":true,"type":"module","scripts":{"dev":"node preview.mjs","build":"node build.cjs","test":"node --test test.mjs"},"devDependencies":{"jsdom":"26.1.0","lucide":"1.8.0","quill":"2.0.3"}}

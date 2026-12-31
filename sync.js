@@ -1,0 +1,84 @@
+// Write one document at a time and never replace a newer cloud revision.
+const endpoint='/api/workspace'
+let revision,base,pending=null,writing=false,reading=false,problem='',generation=0
+const bar=document.createElement('div')
+bar.id='syncBar'
+bar.setAttribute('role','status')
+document.body.append(bar)
+function syncLabel(){
+ if(problem)return I('AlertCircle')+'同步暂停'
+ return I('CloudCheck')+(writing||pending!==null?'正在保存…':'已连接云端')
+}
+function paintSync(){
+ const label=$('.saved')
+ if(label)label.innerHTML=syncLabel()
+ bar.innerHTML=problem?`<span>${esc(problem)}</span>
+ <button type="button" data-a="export">导出当前备份</button>
+ <button type="button" id="recover">${problem===conflict?'载入云端版本':'重试'}</button>`:''
+ if(problem)$('#recover').onclick=()=>{
+  if(problem===conflict){
+   if(!confirm('载入云端版本会放弃本页未同步的改动。请先导出当前备份。确定继续？'))return
+   pending=null;problem='';location.reload()
+  }else if(pending!==null)flush()
+  else refresh()
+ }
+}
+const conflict='另一台设备已更新，当前改动尚未上传。'
+function save(){
+ const raw=JSON.stringify(workspace)
+ if(raw===(pending??base))return
+ pending=raw
+ generation++
+ if(problem!==conflict)flush()
+}
+async function flush(){
+ if(writing||pending===null||problem===conflict)return
+ writing=true;problem='';paintSync()
+ try{
+  while(pending!==null){
+   const body=pending
+   const res=await fetch(endpoint,{method:'PUT',body,headers:{'Content-Type':'application/json','X-Workspace-Version':revision},signal:AbortSignal.timeout(25000)})
+   if(res.status===409){problem=conflict;break}
+   if(res.status===413){problem='工作空间过大，请减少参考图后重试。';break}
+   if(!res.ok)throw Error()
+   const result=await res.json()
+   if(!result.version)throw Error()
+   revision=result.version;base=body
+   if(pending===body)pending=null
+  }
+ }catch{problem='改动暂未保存到云端，请保持本页打开。'}
+ finally{writing=false;paintSync()}
+}
+const available=()=>!dlg.open&&!drag&&!$('.resizing')&&!$('.entry')&&!$('.menu')&&!writing&&pending===null
+async function refresh(){
+ if(reading||!available())return
+ reading=true
+ const started=generation
+ try{
+  const res=await fetch(endpoint,{cache:'no-store',headers:revision?{'X-Workspace-Version':revision}:{},signal:AbortSignal.timeout(18000)})
+  if(started!==generation||!available())return
+  if(res.status===304){problem='';return}
+  if(!res.ok)throw Error()
+  const incoming=await res.json(),next=res.headers.get('X-Workspace-Version')
+  if(!next)throw Error()
+  if(started!==generation||!available())return
+  if(incoming===null&&workspace){problem=conflict;return}
+  const value=incoming??wrapDashboard({...sample(),tasks:[]})
+  loadWorkspace(value,current?.id??value.current)
+  if(!proj(scope)&&!scopes[scope])scope='all'
+  base=JSON.stringify(workspace);revision=next;problem='';restore=null;msg.className=''
+  render()
+ }catch{
+  if(!workspace){
+   app.innerHTML='<div class="waiting">无法读取云端工作空间，请检查网络和登录状态。<button class="primary" id="retry">重新加载</button></div>'
+   $('#retry').onclick=()=>location.reload()
+  }else if(started===generation)problem='暂时无法连接云端。'
+ }finally{reading=false;paintSync()}
+}
+function resume(){if(pending!==null)flush();else refresh()}
+window.addEventListener('online',resume)
+window.addEventListener('beforeunload',e=>{if(pending!==null){e.preventDefault();e.returnValue=true}})
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)resume()})
+setInterval(()=>{if(!document.hidden&&workspace&&problem!==conflict)resume()},30000)
+app.innerHTML='<div class="waiting">正在载入工作空间…</div>'
+refresh()
