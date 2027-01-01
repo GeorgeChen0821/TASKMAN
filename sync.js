@@ -6,13 +6,15 @@ bar.id='syncBar'
 bar.setAttribute('role','status')
 document.body.append(bar)
 let shareFailed=false
-function syncLabel(){
+function syncLabel(saved=false){
  if(problem)return I('AlertCircle')+'同步暂停'
- return I('CloudCheck')+(writing||pending!==null?'正在保存…':'已连接云端')
+ if(writing||pending!==null)return I('CloudCheck')+'正在保存…'
+ const label=I('CloudCheck')+'已经更新至云端'
+ return saved?`<span class="row syncSuccess">${label}</span>`:label
 }
-function paintSync(){
+function paintSync(saved=false){
  const label=$('.saved')
- if(label)label.innerHTML=syncLabel()
+ if(label)label.innerHTML=syncLabel(saved)
  bar.innerHTML=problem?`<span>${esc(problem)}</span>
  <button type="button" data-a="export">导出当前备份</button>
  <button type="button" id="recover">${problem===conflict?'载入云端版本':'重试'}</button>`:''
@@ -59,7 +61,7 @@ async function flush(){
    if(pending===body)pending=null
   }
  }catch{problem='改动暂未保存到云端，请保持本页打开。'}
- finally{writing=false;paintSync()}
+ finally{writing=false;paintSync(!problem&&pending===null)}
 }
 const available=()=>!dlg.open&&!drag&&!$('.resizing,.sortingLanes,.sortingSidebar')&&!$('.entry')&&!$('.menu')&&!writing&&pending===null
 async function refresh(){
@@ -69,6 +71,10 @@ async function refresh(){
  try{
   const res=await fetch(endpoint,{cache:'no-store',headers:revision?{'X-Workspace-Version':revision}:{},signal:AbortSignal.timeout(18000)})
   if(started!==generation||!available())return
+  if(res.status===401&&!workspace){
+   app.innerHTML='<div class="waiting"><a class="primary" href="/signin-with-chatgpt?return_to=%2F" target="_top">登录 TASKMAN</a></div>'
+   return
+  }
   if(res.status===304){problem='';return}
   if(!res.ok)throw Error()
   const incoming=await res.json(),next=res.headers.get('X-Workspace-Version')

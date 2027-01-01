@@ -36,7 +36,7 @@ test('two clients, conflict protection, offline retry and cold reload',async()=>
  const bucket=memory()
  async function client(){
   const c={AbortSignal,window:{addEventListener(){}},document:{body:{append(){}},createElement:()=>({setAttribute(){}}),addEventListener(){}},
-   setInterval(){},app:{},dlg:{open:false},drag:'',msg:{},$:selector=>selector.startsWith("#")?{}:null,sample:()=>({projects:[{id:'p0'}]}),
+   setInterval(){},app:{},dlg:{open:false},drag:'',msg:{},label:{},$:selector=>selector===".saved"?c.label:selector.startsWith("#")?{}:null,sample:()=>({projects:[{id:'p0'}]}),
    wrapDashboard:content=>({version:2,current:'main',dashboards:[{id:'main',content}]}),
    loadWorkspace(value){c.workspace=value},render(){},scope:'all',proj(){},scopes:{all:true},I:()=>'',esc:x=>x,
    fetch:async(path,opts)=>{
@@ -51,11 +51,14 @@ test('two clients, conflict protection, offline retry and cold reload',async()=>
  }
  const a=await client(),b=await client()
  a.workspace.dashboards[0].content.tasks.push({title:'first'})
+ assert.equal(a.label.innerHTML,'已经更新至云端')
  a.save()
+ assert.equal(a.label.innerHTML,'正在保存…')
  a.workspace.dashboards[0].content.tasks.push({title:'second'})
  a.save()
  await tick()
  assert.equal(a.state().pending,null)
+ assert.match(a.label.innerHTML,/syncSuccess.*已经更新至云端/)
  b.workspace.dashboards[0].content.tasks.push({title:'independent'})
  b.save()
  await tick()
@@ -67,10 +70,13 @@ test('two clients, conflict protection, offline retry and cold reload',async()=>
  c.save()
  await tick()
  assert.ok(c.state().pending)
+ assert.equal(c.label.innerHTML,'同步暂停')
  c.offline=false
  c.resume()
  await tick()
+ assert.match(c.label.innerHTML,/syncSuccess/)
  await a.refresh()
+ assert.equal(a.label.innerHTML,'已经更新至云端')
  assert.equal(a.workspace.dashboards[0].name,'同步测试')
 })
 
@@ -525,6 +531,18 @@ test('minute deadlines only show while editing and survive draft, nested and sto
    window.reloadTasks=raw=>loadWorkspace(JSON.parse(raw))
   `)
   const find=q=>w.document.querySelector(q),click=q=>find(q).click()
+  w.rootTask().images=['first.png','second.png']
+  w.openFirst()
+  const remove='#assets [data-a="removeImage:0"]'
+  w.confirm=()=>false
+  click(remove)
+  assert.equal(w.document.querySelectorAll('#assets .assetTile').length,2)
+  w.confirm=()=>true
+  click(remove)
+  assert.equal(find('#assets img').getAttribute('src'),'second.png')
+  assert.equal(w.rootTask().images.length,2)
+  click('#dialog [data-a="close"]')
+  w.rootTask().images=[]
   const pick='.taskProperties .dateButton',child='#lines .dateButton'
   const checkFields=()=>{
    assert.equal(find('#dialog [name=status],#dialog [name=priority]'),null)
@@ -776,15 +794,26 @@ test('hover lights only direct peer cards across lanes and clears without editin
    w.display(scope)
    const a=card('a'),b=card('b'),title=a.querySelector('.title'),sub=a.querySelector('.subname')
    assert.notEqual(a.closest('.lane'),b.closest('.lane'))
+   Object.defineProperty(a.closest('.board'),'scrollWidth',{value:800})
+   a.getBoundingClientRect=()=>({left:10,right:310,top:20,height:320})
+   card('c').getBoundingClientRect=()=>({left:10,right:310,top:500,height:90})
+   b.getBoundingClientRect=()=>({left:324,right:624,top:20,height:120})
    pointer(title,'pointerover')
+   const paths=[...w.document.querySelectorAll('.peerLines>path')].map(p=>p.getAttribute('d'))
+   assert.ok(paths.some(p=>/^M310 180 C.+ 310 545$/.test(p)))
+   assert.ok(paths.some(p=>/^M310 180 C.+ 324 80$/.test(p)))
+   assert.equal(w.document.querySelector('.peerLines marker'),null)
    assert.equal(lit(),'abc')
+   assert.equal(w.document.querySelectorAll('.peerLines>path').length,2)
    pointer(title,'pointerout',sub)
    pointer(sub,'pointerover',title)
    assert.equal(lit(),'abc')
+   assert.equal(w.document.querySelectorAll('.peerLines>path').length,2)
    pointer(sub,'pointerout',b)
    pointer(b,'pointerover',sub)
    assert.equal(lit(),'abd')
    pointer(b,'pointerout')
+   assert.equal(w.document.querySelector('.peerLines'),null)
    assert.equal(lit(),'')
    pointer(card('e'),'pointerover')
    assert.equal(lit(),'')
@@ -928,10 +957,19 @@ test('mobile and desktop sidebar search, sorting and selected board share contro
    w.eval(w.document.querySelector('script').textContent)
    await tick()
    const q=s=>w.document.querySelector(s)
+   q('.foot').click()
+   assert.equal(q('.accountExit').pathname,'/signout-with-chatgpt')
+   assert.equal(q('.accountExit').target,'_top')
+   q('.foot').click()
+   assert.equal(q('.accountExit'),null)
    assert.equal(q('.brand .grow').textContent,'TASKMAN')
    assert.ok(q('.brand > svg[shape-rendering="crispEdges"]'))
    assert.equal(q('.search').textContent,'搜索任务')
    assert.ok(q('[data-a="scope:today"]').textContent.includes('截止日期'))
+   assert.equal(w.document.querySelectorAll('[data-a="settings"]').length,1)
+   q('.tools [data-a="sort"] + [data-a="settings"]').click()
+   assert.equal(q('#dialog h2').textContent,'设置')
+   q('#dialog [data-a="close"]').click()
    q('[data-a="sort"]').click()
    assert.deepEqual([...w.document.querySelectorAll('#pop .menu button')].map(b=>b.textContent),['紧急优先','手动排序','优先级'])
    assert.ok(q('#pop [data-a="setsort:urgent"].chosen'))
@@ -1293,6 +1331,11 @@ test('custom groups support task creation, moves, rename and removal within one 
    var save=()=>{},syncLabel=()=>''
    const content=sample()
    content.tasks=[{...content.tasks[0],id:'old',status:2,subs:[]}]
+   window.seedLanes=()=>{
+    data.tasks=Array.from({length:6},(_,i)=>({...sample().tasks[0],id:'test'+i,status:i===5?2:1,open:i===0,subs:[{name:'Check',done:false}]}))
+    render()
+   }
+   window.expanded=()=>data.tasks.map(t=>Number(t.open)).join('')
    loadWorkspace(wrapDashboard(content))
    workspace.dashboards.push({id:'second',name:'Other',content:sample()})
    window.reload=()=>{loadWorkspace(JSON.parse(JSON.stringify(workspace)));render()}
@@ -1341,6 +1384,13 @@ test('custom groups support task creation, moves, rename and removal within one 
   click('undo')
   assert.deepEqual(order(),[3,1,2])
   assert.equal(count(3),'2')
+  w.seedLanes()
+  assert.equal(q('[data-a="expandAll"]'),null)
+  click('openLane:1')
+  assert.equal(w.expanded(),'111110')
+  click('openLane:2')
+  click('shutLane:1')
+  assert.equal(w.expanded(),'000001')
  }finally{w.close()}
 })
 
@@ -1584,4 +1634,58 @@ test('sidebar category editing, reassignment of archived and nested tasks, last 
   assert.equal(last.projects[0].name,'未分类')
   assert.ok(last.tasks.every(t=>t.project===last.projects[0].id))
  }finally{w.close()}
+})
+test('nested project inheritance, explicit override and resuming follow mode',async()=>{
+ const html=await (await call('me',undefined,undefined,'/')).text()
+ const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.test/'})
+ const w=dom.window
+ try{
+  w.structuredClone=structuredClone
+  w.matchMedia=()=>({matches:false})
+  w.HTMLElement.prototype.scrollIntoView=()=>{}
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  w.HTMLDialogElement.prototype.close=function(){this.open=false}
+  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+   var save=()=>{};render=()=>{}
+   loadWorkspace(wrapDashboard(sample()))
+   data.tasks=data.tasks.slice(0,4)
+   const [a,b,c,d]=data.tasks
+   data.tasks.forEach((t,i)=>{t.project=i===3?'p2':'p0';t.subs=[];t.title='Task '+i})
+   a.subs=[taskRow(b),taskRow(d)]
+   b.subs=[taskRow(c)]
+   window.openAt=i=>showTask(data.tasks[i])
+   window.categories=()=>data.tasks.map(t=>t.project).join(',')
+   window.reload=()=>loadWorkspace(JSON.parse(JSON.stringify(workspace)))
+  `)
+  function change(i,value){
+   w.openAt(i)
+   assert.equal(w.document.querySelector('#dialog footer [data-a^="archive:"]'),null)
+   const field=w.document.querySelector('#dialog [name=project]')
+   field.value=value
+   field.dispatchEvent(new w.Event('change'))
+   field.form.requestSubmit()
+   w.reload()
+  }
+  change(0,'p1')
+  assert.equal(w.categories(),'p1,p1,p1,p2')
+  change(1,'p2')
+  change(0,'p2')
+  change(0,'p0')
+  assert.equal(w.categories(),'p0,p2,p2,p2')
+  change(1,'')
+  assert.equal(w.categories(),'p0,p0,p0,p2')
+  change(0,'p1')
+  assert.equal(w.categories(),'p1,p1,p1,p2')
+ }finally{await tick();w.close()}
+})
+test('account display uses authenticated name safely and falls back to email',async()=>{
+ const headers={'oai-authenticated-user-id':'abc','oai-authenticated-user-email':'test@example.test'}
+ async function name(){
+  const res=await worker.fetch(new Request('https://example.test/',{headers}),{})
+  return decodeURIComponent((await res.text()).match(/<body data-account="([^"]*)">/)[1])
+ }
+ assert.equal(await name(),'test@example.test')
+ headers['oai-authenticated-user-full-name-encoding']='percent-encoded-utf-8'
+ headers['oai-authenticated-user-full-name']=encodeURIComponent('陈 "<&>')
+ assert.equal(await name(),'陈 "<&>')
 })
