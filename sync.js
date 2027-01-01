@@ -61,7 +61,7 @@ async function flush(){
  }catch{problem='改动暂未保存到云端，请保持本页打开。'}
  finally{writing=false;paintSync()}
 }
-const available=()=>!dlg.open&&!drag&&!$('.resizing')&&!$('.entry')&&!$('.menu')&&!writing&&pending===null
+const available=()=>!dlg.open&&!drag&&!$('.resizing,.sortingLanes,.sortingSidebar')&&!$('.entry')&&!$('.menu')&&!writing&&pending===null
 async function refresh(){
  if(reading||!available())return
  reading=true

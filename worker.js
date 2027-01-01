@@ -5,13 +5,17 @@ const response=(status,body=null,headers={})=>new Response(body,{status,headers:
 }})
 const json={'Content-Type':'application/json; charset=utf-8'}
 export default {
- async fetch(req,env){
+ async fetch(req,env,ctx){
   const url=new URL(req.url)
   const user=req.headers.get('oai-authenticated-user-id')
   if(!user)return response(401,'请使用 ChatGPT 账号登录后重试。')
   if(url.pathname==='/'&&req.method==='GET')return response(200,html,{
    'Content-Type':'text/html; charset=utf-8',
-   'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data: blob:; base-uri 'none'; form-action 'none'"
+   'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'self'; worker-src 'self'; connect-src 'self'; img-src data: blob:; base-uri 'none'; form-action 'none'"
+  })
+  if(req.method==='GET'&&Object.hasOwn(readers,url.pathname))return response(200,readers[url.pathname],{
+   'Content-Type':url.pathname.endsWith('.txt')?'text/plain; charset=utf-8':'text/javascript; charset=utf-8',
+   'Content-Security-Policy':"default-src 'none'; script-src 'self'; connect-src 'none'"
   })
   const path='workspaces/'+encodeURIComponent(user)+'.json'
   const bucket=env.BUCKET
@@ -26,19 +30,32 @@ export default {
      if((info?.etag||'empty')===current)return response(304)
     }
     const doc=await bucket.get(path)
-    return response(200,doc?doc.body:'null',{...json,'X-Workspace-Version':doc?.etag||'empty'})
+    if(!doc)return response(200,'null',{...json,'X-Workspace-Version':'empty'})
+    const work=await readJSON(doc)
+    let legacy=false
+    for(const {content:{tasks}} of work.dashboards){
+     const before=tasks.map(deadlineKey)
+     deriveDeadlines(tasks)
+     if(tasks.some((t,i)=>deadlineKey(t)!==before[i]))legacy=true
+    }
+    // Refresh existing read-only pages on the owner's first load, without rewriting the source on read.
+    if(legacy&&!current&&ctx?.waitUntil&&env.SHARE_WRITER)ctx.waitUntil(syncViews(env,path))
+    return response(200,JSON.stringify(work),{...json,'X-Workspace-Version':doc.etag})
    }
    if(req.method!=='PUT')return response(405)
    if(req.headers.get('Sec-Fetch-Site')==='cross-site'||req.headers.get('Content-Type')!=='application/json')return response(403)
    const version=req.headers.get('X-Workspace-Version')
    if(!version)return response(428)
    if(Number(req.headers.get('Content-Length'))>8000000)return response(413)
-   const raw=await req.text()
+   let raw=await req.text()
    if(raw.length>2450000)return response(413)
    let value
    try{value=JSON.parse(raw)}catch{return response(400)}
    if(value?.version!==2||!Array.isArray(value.dashboards)||!value.dashboards.some(b=>b?.id===value.current)
      ||value.dashboards.some(b=>!Array.isArray(b?.content?.tasks)||!b.content.projects?.length))return response(400)
+   for(const board of value.dashboards)deriveDeadlines(board.content.tasks)
+   raw=JSON.stringify(value)
+   if(raw.length>2450000)return response(413)
    const onlyIf=version==='empty'?{etagDoesNotMatch:'*'}:{etagMatches:version}
    const result=await bucket.put(path,raw,{onlyIf,httpMetadata:{contentType:'application/json'}})
    if(!result)return response(409)
