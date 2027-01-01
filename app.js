@@ -20,7 +20,60 @@ function dateText(d){
 // Legacy status 0 is displayed as active without rewriting existing workspaces.
 const groupStatus=code=>code===2?2:1
 const statuses={1:'进行中',2:'已完成'}
-const statusIds=[1,2]
+// Archive filing is independent of task completion and the live board's groups.
+const groupsKey=()=>scope==='archive'?'archiveGroups':'groups'
+const customGroups=()=>data[groupsKey()]||[]
+const customGroup=i=>customGroups()[i-3]
+function groupName(i,task){
+ if(i===0)return '未分组'
+ const groups=task&&!task.archived?data.groups:customGroups()
+ return statuses[i]??groups?.[i-3]?.name
+}
+const groupKey=i=>customGroup(i)?.id??i
+function groupIds(){
+ const defaults=scope==='archive'?[2,0]:[1,2]
+ return orderedLanes([...defaults,...customGroups().map((_,index)=>index+3)],scope==='archive'?data.archiveOrder:data.groupOrder,groupKey)
+}
+const archiveDefault=t=>t.status===2?2:0
+function taskGroup(t){
+ if(scope==='archive'&&t.archived){
+  const index=customGroups().findIndex(g=>g.id===t.archiveGroupId)
+  return index<0?archiveDefault(t):index+3
+ }
+ if(t.status===2||!t.groupId)return groupStatus(t.status)
+ const index=(data.groups||[]).findIndex(g=>g.id===t.groupId)
+ return index<0?1:index+3
+}
+const moveGroups=t=>groupIds().filter(i=>scope!=='archive'||i>=3||i===archiveDefault(t))
+function editGroup(i){
+ const group=customGroup(i)
+ modal(group?'重命名分组':'新建分组',
+  textField('name',group?.name||'','分组名称','text','aria-label="分组名称" required maxlength="32"'),f=>{
+   const name=f.name.trim()
+   if(!name)return fail('请输入分组名称')
+   if(groupIds().some(n=>n!==i&&normal(groupName(n))===normal(name)))return fail('已有同名分组')
+   backup()
+   if(group)group.name=name
+   else (data[groupsKey()]??=[]).push({id:uid(),name})
+   if(scope==='archive'){view=0;filter='all'}
+   commit(group?'分组已重命名':'已新建分组',true)
+   const lane=$('.lane[data-index="'+(group?i:customGroups().length+2)+'"]')
+   if(lane)lane.parentElement.scrollLeft=lane.offsetLeft-$('.lane').offsetLeft
+  },group?'保存':'创建')
+}
+function removeGroup(i){
+ const group=customGroup(i)
+ if(!group)return
+ const archive=scope==='archive'
+ const note=archive?'组内任务会保留在归档中，按原状态回到「已完成」或「未分组」。':'组内任务将移回「进行中」，不会删除任务。'
+ confirmAction('删除分组','确定删除「'+group.name+'」？'+note,()=>{
+  const key=archive?'archiveGroupId':'groupId',order=laneOrderKey(),widths=widthKey()
+  for(const t of data.tasks)if(t[key]===group.id)delete t[key]
+  if(Array.isArray(data[order]))data[order]=data[order].filter(id=>id!==group.id)
+  customGroups().splice(i-3,1)
+  if(Array.isArray(data[widths]))data[widths].splice(i,1)
+ })
+}
 const colors=['#b397ff','#7cb5ff','#f1ae7b','#f187af','#69d7ba','#edce69','#a5b4ca']
 const projectIcons=['Clapperboard','PanelsTopLeft','Aperture','BriefcaseBusiness']
 function sample(){
@@ -52,6 +105,7 @@ function loadWorkspace(value,id=value.current){
  current=value.dashboards.find(b=>b.id===id)||value.dashboards[0]
  workspace.current=current.id
  data=current.content
+ for(const board of workspace.dashboards)deriveDeadlines(board.content.tasks)
 }
 const defaultSort='urgent'
 let scope='all',view=0,filter='all',sort=defaultSort,compact=false,drawer=false,month=new Date(),drag='',draft,mobileLane=0
@@ -62,39 +116,17 @@ const proj=id=>data.projects.find(p=>p.id===id)
 const completed=t=>t.subs.filter(s=>s.done).length
 const soon=(t,fn)=>t.status!==2&&(fn(t.due)||t.subs.some(s=>!s.done&&fn(s.due)))
 const deadlineGroups=['大于 7 天','7 天内','3 天内','OVERDUE']
-function nextDue(t){
- if(t.status===2)return ''
- return t.subs.reduce((date,s)=>!s.done&&s.due&&(!date||s.due<date)?s.due:date,t.due)
-}
-const taskDate=t=>scope==='today'?nextDue(t):t.due
+const nextDue=t=>t.status===2?'':t.due
+const taskDate=t=>t.due
 function laneFor(t){
- if(scope!=='today')return groupStatus(t.status)
+ if(scope!=='today')return taskGroup(t)
  const d=nextDue(t)
  return !d?-1:d<day()?3:d<=day(3)?2:d<=day(7)?1:0
 }
 const late=t=>soon(t,d=>d&&d<day())
 const scopes={all:['全部任务','LayoutDashboard'],today:['截止日期','CalendarCheck2'],star:['我的收藏','Star'],archive:['已归档','Archive']}
 const filters={all:'全部任务',high:'高优先级',late:'已逾期',next:'未来 7 天',empty:'无截止日期'}
-const sorts={urgent:'紧急优先',manual:'手动排序',date:'截止日期',priority:'优先级'}
-// A date without a clock follows all timed deadlines on that day, including 23:59.
-const deadlineKey=row=>row.due?row.due+'T'+(row.dueTime||'24:00'):'~'
-function urgencyKey(root,byId){
- if(root.status===2)return '1'+deadlineKey(root)
- let earliest=''
- const branch=new Set([root])
- for(const parent of branch){
-  for(const row of parent.subs){
-   if(row.done)continue
-   const linked=byId.get(row.taskId)
-   if(linked?.status===2)continue
-   if(linked)branch.add(linked)
-   if(!row.due)continue
-   const key=deadlineKey(scheduledRow(parent,row))
-   if(!earliest||key<earliest)earliest=key
-  }
- }
- return '0'+(earliest||deadlineKey(root))
-}
+const sorts={urgent:'紧急优先',manual:'手动排序',priority:'优先级'}
 const active=()=>data.tasks.filter(t=>!t.archived&&!parentOf(t.id))
 function inScope(t){
  if(parentOf(t.id))return false
@@ -102,36 +134,60 @@ function inScope(t){
  return !t.archived&&(scope==='all'||scope==='star'&&t.star||scope==='today'&&nextDue(t)||scope===t.project)
 }
 function results(){
+ deriveDeadlines(data.tasks)
  const f={all:()=>true,high:t=>t.priority===3,late,next:t=>soon(t,d=>d>=day()&&d<=day(7)),empty:t=>!taskDate(t)}
  let arr=data.tasks.filter(t=>inScope(t)&&f[filter](t))
  if(sort==='urgent'){
-  const byId=new Map(data.tasks.map(t=>[t.id,t]))
-  const keys=new Map(arr.map(t=>[t,urgencyKey(t,byId)]))
-  arr.sort((a,b)=>keys.get(a)<keys.get(b)?-1:keys.get(a)>keys.get(b)?1:0)
- }else if(sort!=='manual')arr.sort({date:(a,b)=>(taskDate(a)||'9999').localeCompare(taskDate(b)||'9999'),priority:(a,b)=>b.priority-a.priority}[sort])
+  const key=t=>(t.status===2?'1':'0')+deadlineKey(t)
+  arr.sort((a,b)=>key(a)<key(b)?-1:key(a)>key(b)?1:0)
+ }else if(sort==='priority')arr.sort((a,b)=>b.priority-a.priority)
  return arr
 }
+const deskPixel=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 18" role="img" aria-label="对着电脑工作的像素小人" shape-rendering="crispEdges">
+ <path fill="#705485" d="M3 2h8v1h1v2h1v3h-1v2h-2v1H3v-1H2V9H1V5h1V3h1z"/>
+ <path fill="#ad8dca" d="M5 2h5v1H8v1H5zM2 4h2v1H2z"/>
+ <path fill="#ffba87" d="M5 5h7v5h-1v1H8v2H5z"/>
+ <path fill="#ffdab2" d="M7 5h5v5H7z"/>
+ <path fill="#533957" d="M5 4h5v2H8v1H6v3H4V6h1zM11 4h1v2h-1z"/>
+ <path fill="#221f36" d="M8 7h1v2H8zM11 7h1v2h-1z"/>
+ <path fill="#ff927e" d="M7 9h2v1H7z"/>
+ <path fill="#c2f76a" d="M4 1h6v1H4zM3 2h1v2H3zM2 4h1v2H2zM1 6h4v4H1z"/>
+ <path fill="#77b14d" d="M1 9h4v1H1zM4 7h1v2H4z"/>
+ <path fill="#efffc2" d="M2 6h1v2H2z"/>
+ <path fill="#74ae52" d="M3 11h5v1h1v4H1v-3h1v-1h1z"/>
+ <path fill="#c2f76a" d="M3 11h3v1h2v2h1v1H5v-2H4v2H2v-3h1z"/>
+ <path fill="#ffce99" d="M6 14h3v1H6zM9 13h2v1H9z"/>
+ <path fill="#dae5ff" d="M13 9h7v3h-1v3h-1v1H6v-1h5v-2h1v-2h1z"/>
+ <path fill="#859bcf" d="M14 10h6v2h-1v3h-7v-2h1v-2h1z"/>
+ <path fill="#edffce" d="M15 12h2v1h-2z"/>
+ <path fill="#657098" d="M0 16h20v1H0z"/>
+</svg>`
 function sidebar(){
  const count={today:active().filter(nextDue).length,star:active().filter(t=>t.star).length,archive:data.tasks.filter(t=>t.archived).length}
  const nav=(id,label,icon,n)=>`<button class="nav ${scope===id?'on':''}" data-a="scope:${id}">${icon}<span class="clip">${esc(label)}</span>${n?`<small>${n}</small>`:''}</button>`
  return `<div class="scrim" data-a="panel"></div><aside>
- <div class="brand row"><svg viewBox="0 0 36 36" aria-label="Q"><path fill-rule="evenodd" d="M17 2a15.5 15.5 0 1 0 0 31 15.5 15.5 0 0 0 0-31m0 7a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17"/><path d="M17 19h9l10 15h-9z" stroke="var(--sidebar)" stroke-width="1.5"/></svg><span class="grow">Workspace</span>${btn('panel','收起侧栏','PanelLeft')}</div>
- <button class="search" data-a="search">${I('Search')}搜索任务<kbd>⌘ K</kbd></button>
+ <div class="brand row">${deskPixel}<span class="grow">TASKMAN</span>${btn('panel','收起侧栏','PanelLeft')}</div>
+ <button class="search" data-a="search" aria-keyshortcuts="Control+k Meta+k">${I('Search')}搜索任务</button>
  <div class="navscroll">
  <div class="section row between dashboardLabel"><button data-a="workspace">工作空间 ${I('ChevronRight')}</button>${btn('workspace','管理 Dashboard','Ellipsis')}</div>
  <div class="dashboards">
- ${workspace.dashboards.map(b=>`<div class="dashboardRow">
+ ${workspace.dashboards.map(b=>`<div class="dashboardRow" data-sort-kind="boards" data-board="${b.id}">
    <button class="nav ${b===current&&scope==='all'?'on':''}" title="${esc(b.name)}" data-a="${b===current?'scope:all':'switch:'+b.id}">${I('LayoutDashboard')}<span class="clip">${esc(b.name)}</span></button>
    ${btn('boardMenu:'+b.id,b.name+' 的操作','Ellipsis','icon boardMenu')}
  </div>`).join('')}
  <button class="nav addDashboard" data-a="dashboard">${I('Plus')}新建 Dashboard</button></div>
  <div class="section row dashboardScope"><span class="clip" title="${esc(current.name)}">${esc(current.name)} · 快捷视图</span></div>
- ${Object.entries(scopes).slice(1).map(([k,[name,ic]])=>nav(k,name,I(ic),count[k])).join('')}
+ ${quickIds().map(k=>`<div data-sort-kind="quick">${nav(k,scopes[k][0],I(scopes[k][1]),count[k])}</div>`).join('')}
  <div class="projects"><div class="section row between">项目分类${btn('project','新建分类','Plus')}</div>
- ${data.projects.map(p=>nav(p.id,p.name,`<span class="sq" style="--t:${p.color}"></span>`,active().filter(t=>t.project===p.id).length)).join('')}</div></div>
+ ${data.projects.map(p=>`<div class="projectRow" data-sort-kind="projects">
+  ${nav(p.id,p.name,`<span class="sq" title="上下拖动排序" style="--t:${p.color}"></span>`,active().filter(t=>t.project===p.id).length)}
+  ${btn('project:'+p.id,'编辑分类「'+p.name+'」','Ellipsis','icon editProject')}
+ </div>`).join('')}</div></div>
  <button class="foot row" data-a="settings" title="工作区设置" aria-label="@Q Studio 个人工作区设置"><span class="avatar">Q</span><span class="grow"><b>@Q Studio</b><small>个人工作区</small></span>${I('Ellipsis')}</button></aside>`
 }
-function status(code){
+function status(code,task){
+ if(code===0)return `<span class="status muted" title="未分组">${I('Archive')}</span>`
+ if(code>=3)return `<span class="status customStatus" title="${esc(groupName(code,task))}">${I('CircleDot')}</span>`
  const i=groupStatus(code)
  return `<span class="status s${i}" title="${statuses[i]}">${i===1?'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.3"/><path d="M12 5.6a6.4 6.4 0 0 1 0 12.8Z" fill="currentColor" stroke="none"/></svg>':I('CircleCheck')}</span>`
 }
@@ -144,8 +200,7 @@ function dueTone(date,done){
 }
 function deadline(t){
  const d=taskDate(t)
- const label=d===t.due?'Deadline':'子任务'
- return d?`<span class="date row ${dueTone(d,t.status===2)}" title="${fullDate(d)}">${label} ${dateText(d)}</span>`:''
+ return d?`<span class="date row ${dueTone(d,t.status===2)}" title="${fullDate(d)}">Deadline ${dateText(d)}</span>`:''
 }
 function progress(t){
  let n=t.subs.length,m=completed(t)
@@ -161,7 +216,7 @@ function subs(t){
  <button class="inneradd" data-a="addsub:${t.id}">${I('Plus')}添加子任务</button></div>`
 }
 function card(t,order){
- return `<article class="card" data-id="${t.id}"${order==null?'':' style="order:'+order+'"'} draggable="${scope!=='today'}">
+ return `<article class="card" data-id="${t.id}"${order==null?'':' style="order:'+order+'"'} draggable="true">
  <div class="inside"><div class="row cardHeading"><button class="title grow" data-a="edit:${t.id}">${esc(t.title)}</button>${btn('more:'+t.id,'任务操作','Ellipsis','icon more')}</div>
  <div class="meta row">${deadline(t)}<span class="grow"></span>${progress(t)}</div>
  ${t.open?subs(t):''}</div></article>`
@@ -172,39 +227,222 @@ function activeCards(group){
  group.forEach((t,i)=>columns[i%2].push(card(t,i)))
  return `<div class="activeCards">${columns.map(cards=>'<div class="activeStack">'+cards.join('')+'</div>').join('')}</div>`
 }
-const widthKey=()=>scope==='today'?'deadlineWidths':'workWidths'
-const laneIds=()=>scope==='today'?deadlineGroups.map((_,i)=>i):statusIds
-const wideLane=i=>scope!=='today'&&i===1
-const widthBounds=i=>wideLane(i)?[540,2400]:[260,1200]
-function clampWidth(n,i){
- const [min,max]=widthBounds(i)
+const widthKey=()=>scope==='today'?'deadlineWidths':scope==='archive'?'archiveWidths':'workWidths'
+// Store stable dashboard group IDs, keeping widths and task membership independent.
+function orderedLanes(ids,order,key){
+ if(!Array.isArray(order))return ids
+ const remaining=new Map(ids.map(i=>[key(i),i]))
+ const ordered=[]
+ for(const id of order)if(remaining.has(id)){
+  ordered.push(remaining.get(id))
+  remaining.delete(id)
+ }
+ return ordered.concat([...remaining.values()])
+}
+const laneOrderKey=()=>scope==='today'?'deadlineOrder':scope==='archive'?'archiveOrder':'groupOrder'
+const laneKey=i=>scope==='today'?i:groupKey(i)
+function reorderLane(from,to,restoreFocus=false){
+ const order=laneIds()
+ if(from===to||from<0||to<0||from>=order.length||to>=order.length)return
+ const [id]=order.splice(from,1)
+ order.splice(to,0,id)
+ backup()
+ data[laneOrderKey()]=order.map(laneKey)
+ commit('已调整分组顺序',true)
+ const lane=$('.lane[data-index="'+id+'"]')
+ const board=lane.parentElement
+ const left=lane.offsetLeft-board.querySelector('.lane').offsetLeft
+ if(innerWidth<=770||left<board.scrollLeft||left+130>board.scrollLeft+board.clientWidth)board.scrollLeft=left
+ if(restoreFocus)lane.querySelector('.laneGrip').focus({preventScroll:true})
+}
+function startLaneDrag(e,handle){
+ if(!handle||drag)return
+ e.preventDefault()
+ closeMenu()
+ const lane=handle.closest('.lane'),board=lane.parentElement
+ const lanes=[...board.querySelectorAll('.lane')],from=lanes.indexOf(lane)
+ let x=e.clientX,to=from,ghost,frame
+ handle.blur()
+ handle.setPointerCapture(e.pointerId)
+ function update(){
+  const box=board.getBoundingClientRect()
+  const edge=Math.min(60,box.width/6)
+  const speed=Math.max(-1,Math.min(1,(x-box.right+edge)/edge))
+  const delta=x<box.left+edge?-Math.min(1,(box.left+edge-x)/edge):Math.max(0,speed)
+  const before=board.scrollLeft
+  if(delta)board.scrollLeft+=Math.round(delta*16)
+  const next=lanes.findIndex(l=>x<=l.getBoundingClientRect().right)
+  to=next<0?lanes.length-1:next
+  lanes.forEach((l,i)=>{
+   l.classList.toggle('insertLeft',i===to&&to<from)
+   l.classList.toggle('insertRight',i===to&&to>from)
+  })
+  if(before!==board.scrollLeft)frame=requestAnimationFrame(update)
+ }
+ function move(ev){
+  if(ev.pointerId!==e.pointerId)return
+  x=ev.clientX
+  if(!ghost){
+   if(Math.abs(x-e.clientX)<5)return
+   ghost=document.createElement('div')
+   ghost.className='laneGhost'
+   ghost.textContent=handle.textContent
+   ghost.setAttribute('aria-hidden','true')
+   document.body.append(ghost)
+   board.classList.add('sortingLanes')
+   lane.classList.add('laneSource')
+  }
+  ghost.style.left=Math.max(8,Math.min(innerWidth-ghost.offsetWidth-8,x-ghost.offsetWidth/2))+'px'
+  ghost.style.top=Math.max(4,ev.clientY-50)+'px'
+  cancelAnimationFrame(frame)
+  update()
+ }
+ function cancel(){finish()}
+ function escape(ev){if(ev.key==='Escape')cancel()}
+ function finish(ev){
+  if(ev&&ev.pointerId!==e.pointerId)return
+  handle.onpointermove=handle.onpointerup=handle.onpointercancel=handle.onlostpointercapture=null
+  window.removeEventListener('blur',cancel)
+  window.removeEventListener('keydown',escape)
+  if(handle.hasPointerCapture(e.pointerId))handle.releasePointerCapture(e.pointerId)
+  cancelAnimationFrame(frame)
+  ghost?.remove()
+  board.classList.remove('sortingLanes')
+  lanes.forEach(l=>l.classList.remove('laneSource','insertLeft','insertRight'))
+  if(ev?.type==='pointerup'&&ghost&&board.isConnected)reorderLane(from,to)
+ }
+ handle.onpointermove=move
+ handle.onpointerup=handle.onpointercancel=handle.onlostpointercapture=finish
+ window.addEventListener('keydown',escape)
+ window.addEventListener('blur',cancel)
+}
+function laneIds(){
+ if(scope==='today')return orderedLanes(deadlineGroups.map((_,i)=>i),data.deadlineOrder,laneKey)
+ const ids=groupIds()
+ if(scope==='archive'&&!data.tasks.some(t=>t.archived&&taskGroup(t)===0&&!parentOf(t.id)))return ids.filter(i=>i!==0)
+ return ids
+}
+// Count visible root cards only. Keep existing double-column widths independent.
+const wideIndex=tasks=>widthKey()==='workWidths'&&tasks.filter(t=>taskGroup(t)===1).length>4?1:-1
+const singleActive=(i,wide)=>widthKey()==='workWidths'&&i===1&&wide!==1
+const widthBounds=(i,wide)=>i===wide?[540,2400]:[260,1200]
+function clampWidth(n,i,wide){
+ const [min,max]=widthBounds(i,wide)
  return Math.min(max,Math.max(min,Math.round(n)))
 }
-function columnSizes(index,value){
+function columnSizes(index,value,wide=wideIndex(results())){
  const saved=data[widthKey()]
  return laneIds().map(i=>{
-  const n=i===index?value:saved?.[i]
-  if(Number.isFinite(n))return clampWidth(n,i)+'px'
+  const n=i===index?value:singleActive(i,wide)?data.singleActiveWidth:saved?.[i]
+  if(Number.isFinite(n))return clampWidth(n,i,wide)+'px'
   // A saved width from the three-group layout describes one column.
-  const old=scope!=='today'&&n===undefined?data.statusWidths?.[i]:null
+  const old=scope!=='today'&&scope!=='archive'&&n===undefined?data.statusWidths?.[i]:null
   const unit=Number.isFinite(old)?clampWidth(old,2)+'px':'var(--default-width)'
-  return wideLane(i)?'calc(2 * '+unit+' + var(--lane-gap))':unit
+  return i===wide?'calc(2 * '+unit+' + var(--lane-gap))':unit
  }).join(' ')
 }
 function resizeLane(handle,width,persist){
  const lane=handle.parentElement,board=lane.parentElement,index=+lane.dataset.index
- board.style.setProperty('--columns',columnSizes(index,width))
+ const wide=board.querySelector?(board.querySelector('.activeCards')?1:-1):wideIndex(results())
+ board.style.setProperty('--columns',columnSizes(index,width,wide))
  if(persist){
   const key=widthKey()
-  if(!Array.isArray(data[key]))data[key]=[]
-  data[key][index]=width===null?null:clampWidth(width,index)
+  const next=width===null?null:clampWidth(width,index,wide)
+  if(singleActive(index,wide))data.singleActiveWidth=next
+  else{
+   if(!Array.isArray(data[key]))data[key]=[]
+   data[key][index]=next
+  }
   save()
  }
  handle.setAttribute('aria-valuenow',Math.round(lane.getBoundingClientRect().width))
 }
+// Lists are sorted independently. Quick views belong to the current dashboard.
+const quickIds=()=>orderedLanes(Object.keys(scopes).slice(1),data.quickOrder,id=>id)
+function reorderSidebar(kind,from,to){
+ const items=kind==='boards'?workspace.dashboards:kind==='quick'?quickIds():data.projects
+ if(from===to||from<0||to<0||to>=items.length)return
+ backup()
+ const [item]=items.splice(from,1)
+ items.splice(to,0,item)
+ if(kind==='quick')data.quickOrder=items
+ commit('已调整'+({boards:'看板',quick:'快捷视图',projects:'分类'})[kind]+'顺序',true)
+}
+const sidebarRows=kind=>$$('[data-sort-kind="'+kind+'"]')
+app.addEventListener('keydown',e=>{
+ const button=e.target.closest('[data-sort-kind] > .nav')
+ if(!button||!e.altKey||!['ArrowUp','ArrowDown'].includes(e.key))return
+ e.preventDefault()
+ const row=button.parentElement,kind=row.dataset.sortKind
+ const from=sidebarRows(kind).indexOf(row),to=from+(e.key==='ArrowUp'?-1:1)
+ reorderSidebar(kind,from,to)
+ sidebarRows(kind)[to]?.querySelector('.nav').focus()
+})
+app.addEventListener('pointerdown',e=>{
+ const button=e.target.closest('[data-sort-kind] > .nav')
+ if(!button||e.button!==0||!e.isPrimary||drag)return
+ if(e.pointerType==='touch'&&!e.target.closest('.sq,svg'))return
+ const row=button.parentElement,kind=row.dataset.sortKind,rows=sidebarRows(kind),nav=button.closest('.navscroll')
+ if(rows.length<2)return
+ const from=rows.indexOf(row)
+ let y=e.clientY,to=from,frame,ghost
+ button.setPointerCapture(e.pointerId)
+ function update(){
+  const box=nav.getBoundingClientRect()
+  const speed=y<box.top+24?-6:y>box.bottom-24?6:0
+  const old=nav.scrollTop
+  nav.scrollTop+=speed
+  const next=rows.findIndex(r=>y<r.getBoundingClientRect().bottom)
+  rows[to].classList.remove('sortBefore','sortAfter')
+  to=next<0?rows.length-1:next
+  if(to!==from)rows[to].classList.add(to<from?'sortBefore':'sortAfter')
+  if(old!==nav.scrollTop)frame=requestAnimationFrame(update)
+ }
+ button.onpointermove=ev=>{
+  if(ev.pointerId!==e.pointerId)return
+  y=ev.clientY
+  if(!ghost){
+   if(Math.abs(y-e.clientY)<5)return
+   ghost=document.createElement('div')
+   ghost.className='laneGhost'
+   ghost.textContent=button.querySelector('.clip').textContent
+   document.body.append(ghost)
+   nav.classList.add('sortingSidebar')
+   row.classList.add('dragging')
+  }
+  ghost.style.left=Math.min(innerWidth-ghost.offsetWidth-6,ev.clientX+14)+'px'
+  ghost.style.top=y-20+'px'
+  cancelAnimationFrame(frame)
+  update()
+ }
+ function cancel(){finish()}
+ function escape(ev){if(ev.key==='Escape')cancel()}
+ function finish(ev){
+  if(ev&&ev.pointerId!==e.pointerId)return
+  button.onpointerup=button.onpointercancel=button.onlostpointercapture=button.onpointermove=null
+  window.removeEventListener('blur',cancel)
+  window.removeEventListener('keydown',escape)
+  if(button.hasPointerCapture(e.pointerId))button.releasePointerCapture(e.pointerId)
+  if(!ghost)return
+  cancelAnimationFrame(frame)
+  ghost.remove()
+  row.classList.remove('dragging')
+  nav.classList.remove('sortingSidebar')
+  rows[to].classList.remove('sortBefore','sortAfter')
+  if(ev?.type==='pointerup'&&row.isConnected){
+   button.onclick=click=>click.stopPropagation()
+   setTimeout(()=>button.onclick=null,0)
+   if(ev.clientX<=nav.getBoundingClientRect().right+20)reorderSidebar(kind,from,to)
+  }
+ }
+ button.onpointerup=button.onpointercancel=button.onlostpointercapture=finish
+ window.addEventListener('blur',cancel)
+ window.addEventListener('keydown',escape)
+})
 app.addEventListener('pointerdown',e=>{
  const h=e.target.closest('.resizeLane')
- if(!h||e.button!==0||!e.isPrimary)return
+ if(e.button!==0||!e.isPrimary)return
+ if(!h)return startLaneDrag(e,e.target.closest('.laneGrip'))
  e.preventDefault()
  const lane=h.parentElement,start=lane.getBoundingClientRect().width
  h.setPointerCapture(e.pointerId)
@@ -229,25 +467,30 @@ app.addEventListener('dblclick',e=>{
  if(h)resizeLane(h,null,true)
 })
 app.addEventListener('keydown',e=>{
+ if(e.target.matches('.laneGrip')&&['ArrowLeft','ArrowRight'].includes(e.key)){
+  e.preventDefault()
+  const from=laneIds().indexOf(+e.target.closest('.lane').dataset.index)
+  return reorderLane(from,from+(e.key==='ArrowLeft'?-1:1),true)
+ }
  const h=e.target.closest('.resizeLane')
  if(!h||!['ArrowLeft','ArrowRight','Enter'].includes(e.key))return
  e.preventDefault()
  resizeLane(h,e.key==='Enter'?null:h.parentElement.getBoundingClientRect().width+(e.key==='ArrowLeft'?-12:12),true)
 })
 function board(tasks){
- const byDate=scope==='today'
- return `<div style="--columns:${columnSizes()}" class="board${byDate?' deadlineBoard':''}">${laneIds().map(i=>{
-  const s=byDate?deadlineGroups[i]:statuses[i]
-  const [min,max]=widthBounds(i)
+ const byDate=scope==='today',wide=wideIndex(tasks)
+ return `<div style="--columns:${columnSizes(undefined,undefined,wide)}" class="board${byDate?' deadlineBoard':scope==='archive'?' archiveBoard':''}">${laneIds().map(i=>{
+  const s=byDate?deadlineGroups[i]:groupName(i)
+  const [min,max]=widthBounds(i,wide)
   const group=tasks.filter(t=>laneFor(t)===i)
   const add=byDate?'new:1:'+day([8,7,3,-1][i]):'new:'+i
   const icon=byDate?`<span class="status ${['muted','amber','red','red'][i]}">${I(i===3?'AlertCircle':'CalendarDays')}</span>`:status(i)
-  return `<section class="lane" data-index="${i}"><div class="resizeLane" role="separator" tabindex="0" aria-orientation="vertical" aria-valuemin="${min}" aria-valuemax="${max}" aria-label="调整${s}列宽" title="拖动调整列宽，双击恢复默认" onfocus="this.setAttribute('aria-valuenow',this.parentElement.offsetWidth)"></div><div class="laneHead row">${icon}<b>${s}</b><span class="badge">${group.length}</span><span class="grow"></span>${btn('lane:'+i,'分组操作','Ellipsis')}${scope==='archive'?'':btn(add,'添加'+s+'任务','Plus')}</div>
-  ${wideLane(i)?activeCards(group):group.map(t=>card(t)).join('')}${scope==='archive'?'':`<button class="outeradd" data-a="${add}">${I('Plus')}添加任务</button>`}</section>`
- }).join('')}</div>`
+  return `<section class="lane" data-index="${i}"><div class="resizeLane" role="separator" tabindex="0" aria-orientation="vertical" aria-valuemin="${min}" aria-valuemax="${max}" aria-label="调整${esc(s)}列宽" title="拖动调整列宽，双击恢复默认" onfocus="this.setAttribute('aria-valuenow',this.parentElement.offsetWidth)"></div><div class="laneHead row">${icon}<b class="clip laneGrip" tabindex="0" aria-label="${esc(s)}，拖动或按左右方向键调整分组顺序" title="${esc(s)} · 拖动调整分组顺序">${esc(s)}</b><span class="badge">${group.length}</span><span class="grow"></span>${btn('lane:'+i,'分组操作','Ellipsis')}${scope==='archive'?'':btn(add,'添加'+s+'任务','Plus')}</div>
+  ${i===wide?activeCards(group):group.map(t=>card(t)).join('')}${scope==='archive'?'':`<button class="outeradd" data-a="${add}">${I('Plus')}添加任务</button>`}</section>`
+ }).join('')}${byDate?'':`<button type="button" class="addGroup" data-a="newGroup">${I('Plus')}新建分组</button>`}</div>`
 }
 function list(tasks){
- return tasks.map(t=>`<div class="listrow row" data-a="edit:${t.id}">${status(t.status)}<button class="title grow" data-a="edit:${t.id}">${esc(t.title)}</button>${deadline(t)}${progress(t)}${btn('more:'+t.id,'任务操作','Ellipsis')}</div>${t.open?`<div class="listbody">${subs(t)}</div>`:''}`).join('')
+ return tasks.map(t=>`<div class="listrow row" data-a="edit:${t.id}">${status(taskGroup(t),t)}<button class="title grow" data-a="edit:${t.id}">${esc(t.title)}</button>${deadline(t)}${progress(t)}${btn('more:'+t.id,'任务操作','Ellipsis')}</div>${t.open?`<div class="listbody">${subs(t)}</div>`:''}`).join('')
 }
 function calendar(tasks){
  let start=new Date(month);start.setDate(1-(month.getDay()+6)%7)
@@ -275,9 +518,9 @@ function render(){
  renderedDay=day()
  const oldBoard=$('.board')
  const boardLeft=oldBoard?.scrollLeft||0
- if(oldBoard && oldBoard.classList.contains('deadlineBoard')===(scope==='today') && innerWidth<=770){
+ if(oldBoard && oldBoard.classList.contains('deadlineBoard')===(scope==='today') && oldBoard.classList.contains('archiveBoard')===(scope==='archive') && innerWidth<=770){
   const lanes=oldBoard.querySelectorAll('.lane')
-  const step=lanes[1].offsetLeft-lanes[0].offsetLeft
+  const step=lanes.length>1?lanes[1].offsetLeft-lanes[0].offsetLeft:0
   mobileLane=step?Math.round(oldBoard.scrollLeft/step):0
  }
  let y=$('.navscroll')?.scrollTop||0
@@ -291,16 +534,16 @@ function render(){
  <h1 class="clip" title="${esc(title)}">${esc(title)}</h1></div>${proj(scope)?btn('project:'+scope,'修改分类','Pencil'):''}
  <span class="grow"></span><span class="row saved" role="status">${syncLabel()}</span>
  <button class="soft shareButton" data-a="share:${current.id}" title="分享看板" aria-label="分享看板">${I('Share')}<span>分享</span></button>
- ${scope==='archive'?'':`<button class="primary" data-a="new:1">${I('Plus')}新建任务</button>`}</div>
+ ${scope==='archive'?'':`<button class="primary" data-a="parseDoc">${I('FileText')}解析文档</button>`}</div>
  ${workspace.dashboards.length===1&&!data.tasks.length&&scope==='all'?`<div class="startCloud row">
  <span class="grow">从原看板迁移？在原页面的「工作区设置」导出备份，再导入这里。</span>
  <button data-a="import">${I('Upload')}导入备份</button><button data-a="example">查看示例</button></div>`:''}
  <div class="tabs row">${['看板','列表','日历'].map((v,i)=>`<button class="tab ${view===i?'active':''}" data-a="view:${i}">${I(['Columns3','List','CalendarDays'][i])}${v}</button>`).join('')}
  <div class="tools row"><button data-a="filter" class="action ${filter==='all'?'':'activeFilter'}" aria-label="筛选">${I('ListFilter')}<span>${filter==='all'?'筛选':filters[filter]}</span></button>
- ${view!==2?`<button class="action ${sort===defaultSort?'':'activeFilter'}" aria-label="排序" title="${sort==='urgent'?'按未完成子任务中最早的截止时间排序，没有时按一级任务截止时间':sorts[sort]}" data-a="sort">${I('ArrowUpDown')}<span>${sorts[sort]}</span></button>
+ ${view!==2?`<button class="action ${sort===defaultSort?'':'activeFilter'}" aria-label="排序" title="${sort==='urgent'?'按最早的未完成截止时间排序，无日期的任务排在最后':sorts[sort]}" data-a="sort">${I('ArrowUpDown')}<span>${sorts[sort]}</span></button>
  <span class="vline"></span>${btn('expandAll',all?'收起全部子任务':'展开全部子任务',all?'ChevronsDownUp':'ChevronsUpDown')}`:''}</div></div>
  ${filter!=='all'?`<div class="row" style="margin-top:12px"><button data-a="setfilter:all" class="action activeFilter">${filters[filter]} ${I('X')}</button></div>`:''}
- ${view===2?calendar(tasks):tasks.length||(!view&&filter==='all'&&(scope==='all'||scope==='today'||proj(scope)))?view===0?board(tasks):list(tasks):`<div class="empty">这里暂时没有任务<br><button class="action" data-a="scope:all">返回当前 Dashboard</button></div>`}</main>`
+ ${view===2?calendar(tasks):tasks.length||(!view&&filter==='all'&&(scope==='all'||scope==='today'||scope==='archive'||proj(scope)))?view===0?board(tasks):list(tasks):`<div class="empty">这里暂时没有任务<br><button class="action" data-a="scope:all">返回当前 Dashboard</button></div>`}</main>`
  if(innerWidth>770&&boardLeft&&$('.board')&&oldBoard.className===$('.board').className)$('.board').scrollLeft=boardLeft
  if($('.board') && innerWidth<=770){
   const lanes=$$('.lane')
@@ -329,21 +572,21 @@ function menu(el,items){
 const options=(items,selected)=>items.map(([k,v])=>`<option value="${k}" ${k==selected?'selected':''}>${esc(v)}</option>`).join('')
 const field=(label,content)=>`<label class="grow">${label}${content}</label>`
 const textField=(name,val,placeholder='',type='text',req='')=>`<input type="${type}" class="field" name="${name}" value="${esc(val)}" placeholder="${placeholder}" ${req}>`
-function modal(title,html,submit,saveTitle='保存',left='',tools=''){
+function modal(title,html,submit,saveTitle='保存',left='',tools='',panel=dlg){
  clearPeerHighlight()
  closeMenu()
- dlg.setAttribute('aria-label',title)
- dlg.innerHTML=`<form><header class="row between">${tools||'<h2>'+esc(title)+'</h2>'}${btn('close','关闭','X')}</header>${html}<div id="error" class="red"></div>
+ panel.setAttribute('aria-label',title)
+ panel.innerHTML=`<form><header class="row between">${tools||'<h2>'+esc(title)+'</h2>'}${btn('close','关闭','X')}</header>${html}<div id="${panel===dlg?'error':'nestedError'}" class="red"></div>
  ${submit?`<footer>${left}<div class="grow"></div><button type="button" class="soft" data-a="close">取消</button><button class="primary">${saveTitle}</button></footer>`:''}</form>`
- dlg.querySelector('form').onsubmit=e=>{e.preventDefault();if(submit)submit(Object.fromEntries(new FormData(e.target)))}
- if(!dlg.open)dlg.showModal()
- dlg.scrollTop=0
- dlg.querySelector('input:not([type=hidden])')?.focus()
+ panel.querySelector('form').onsubmit=e=>{e.preventDefault();if(submit)submit(Object.fromEntries(new FormData(e.target)))}
+ if(!panel.open)panel.showModal()
+ panel.scrollTop=0
+ panel.querySelector('input:not([type=hidden])')?.focus()
 }
 function fail(t){if(!dlg.open){toast(t);return}$('#error').textContent=t;$('#error').scrollIntoView({block:'nearest'})}
 function commit(tip,undo=false,duration){
  if(dlg.open)dlg.close()
- closeMenu();save();render()
+ closeMenu();deriveDeadlines(data.tasks);save();render()
  if(tip&&local)toast(tip,undo,duration)
 }
 function backup(){msg.className='';restore=JSON.stringify(workspace)}
@@ -355,22 +598,25 @@ function taskTools(project){
  </div><button type="button" class="icon favorite">${I('Star')}</button>`
 }
 // The calendar date stays a local YYYY-MM-DD. A blank clock is different from midnight.
-const clockPattern=/^(?:[01]\d|2[0-3]):[0-5]\d$/
-function scheduledRow(parent,row){
- // Earlier schedule imports explicitly recorded the release clock in plain checklist titles.
- if(row.taskId||!row.due||row.dueTime!==undefined||!parent.notes?.includes('子任务标题开头为原表发布时间'))return row
- const time=row.name.slice(0,5),name=row.name.slice(6).trim()
- if(!clockPattern.test(time)||row.name[5]!==' '||!name)return row
- if(parent.subs.some(s=>s!==row&&normal(s.name.replace(/^\d\d:\d\d /,''))===normal(name)))return row
- return {...row,name,dueTime:time}
+function dateButton(due,sub=false,locked=false){
+ const pending=sub&&!due
+ const value=fullDate(due)||(pending?'Pending':locked?'暂无截止日期':'选择日期')
+ const label=locked?'自动截止日期':sub?'子任务截止日期':'截止日期'
+ const attrs=locked?'disabled title="由未完成子任务自动确定"':'aria-haspopup="dialog" data-a="pickDate" title="'+label+'"'
+ return `<button type="button" class="field dateButton${locked?' derived':''}${due?'':' noDate'}" ${attrs} aria-label="${label} ${esc(value)}"><span>${esc(value)}</span>${pending?'':I(locked?'LockKeyhole':'Calendar')}</button>`
 }
-function dateButton(due,sub=false){
- const label=(sub?'子任务':'')+'截止日期'
- return `<button type="button" class="field dateButton${due?'':' noDate'}" aria-haspopup="dialog" data-a="pickDate" aria-label="${label}${due?' '+esc(fullDate(due)):''}" title="${label}"><span>${esc(fullDate(due))||'选择日期'}</span>${I('Calendar')}</button>`
+function draftDeadline(){
+ const locked=deadlineLocked(draft)
+ return dateButton(draft.due,false,locked)+(locked?'<small>跟随最早到期的未完成子任务</small>':'')
+}
+function refreshDraftDeadline(){
+ deriveDeadline(draft,new Map(data.tasks.map(t=>[t.id,t])),true)
+ $('.taskProperties label').innerHTML='截止日期'+draftDeadline()
 }
 function pickDate(anchor){
  const line=anchor.closest('#lines .sub')
  const target=line?draft.subs[$$('#lines .sub').indexOf(line)]:draft
+ if(!target||anchor.disabled||deadlineLocked(target)||deadlineLocked(get(target.taskId)))return
  let date=target.due||''
  const today=day(),cursor=new Date((date||today).slice(0,7)+'-01T12:00:00')
  const box=document.createElement('dialog')
@@ -438,6 +684,7 @@ function pickDate(anchor){
    target.due=date
    target.dueTime=date&&hour.value?hour.value+':'+minute.value:''
    anchor.outerHTML=dateButton(date,!!line)
+   if(line)refreshDraftDeadline()
   }
   box.close()
   box.remove()
@@ -538,7 +785,7 @@ function initPeers(form,a,owner,source,selected){
  function draw(){
   rows.innerHTML=[...selected.values()].map(({task:t})=>`<div class="row peerRow">
   <button type="button" class="detailLink grow row" data-a="peerOpen:${t.id}" title="保存修改并打开关联任务">
-  ${status(t.status)}<span class="grow">${esc(t.title)}</span>${t.due?'<small>'+esc(dateText(t.due))+'</small>':''}${I('ChevronRight')}</button>
+  ${status(taskGroup(t),t)}<span class="grow">${esc(t.title)}</span>${t.due?'<small>'+esc(dateText(t.due))+'</small>':''}${I('ChevronRight')}</button>
   ${btn('peerRemove:'+t.id,'解除与「'+t.title+'」的关联','X')}</div>`).join('')
  }
  draw()
@@ -567,7 +814,7 @@ function initPeers(form,a,owner,source,selected){
    const term=normal(input.value),words=term.split(' ')
    const matches=choices.filter(({task:t,parent})=>words.every(w=>normal(t.title+' '+(parent?.title||'')).includes(w)))
    results.innerHTML=matches.map(({task:t,parent})=>`<button type="button" data-peer="${t.id}">
-    ${status(t.status)}<span class="grow">${term?marked(t.title,term):esc(t.title)}<small>${esc(parent?.title||proj(t.project)?.name)} · ${statuses[groupStatus(t.status)]}${t.due?' · '+esc(fullDate(t.due)):''}</small></span>${I('Plus')}</button>`).join('')||
+    ${status(taskGroup(t),t)}<span class="grow">${term?marked(t.title,term):esc(t.title)}<small>${esc(parent?.title||proj(t.project)?.name)} · ${esc(groupName(taskGroup(t),t))}${t.due?' · '+esc(fullDate(t.due)):''}</small></span>${I('Plus')}</button>`).join('')||
     '<div class="peerEmpty">'+(term?'没有匹配的平级任务':'暂无可关联的平级任务')+'</div>'
   }
   results.onclick=e=>{
@@ -638,8 +885,10 @@ function showTask(t,s=1,d='',context={}){
  const {source,trail=[]}=context
  let fresh=!t
  draft=t?structuredClone(t):{id:uid(),status:groupStatus(s),title:'',priority:0,due:d||(scope==='today'?day():''),project:proj(scope)?scope:data.projects[0].id,star:scope==='star',notes:'',cover:'',images:[],subs:[],open:true,archived:false}
+ if(fresh&&customGroup(s))draft.groupId=customGroup(s).id
  let a=draft,owner=context.owner||parentOf(draft.id)
  a.subs=a.subs.map(row=>scheduledRow(a,row))
+ deriveDeadline(a,new Map(data.tasks.map(t=>[t.id,t])),true)
  if(owner)draftOwners.set(a,owner)
  const level=taskLevel(owner)
  const peers=new Map(peerIds(a.id).map(id=>[id,{task:get(id)}]).filter(([,entry])=>entry.task))
@@ -654,7 +903,7 @@ function showTask(t,s=1,d='',context={}){
  (owner?`<div class="parentInfo row"><button type="button" class="taskBack row grow" data-a="upTask" title="返回上一级，保留已填写的修改">${I('ArrowLeft')}<span class="clip">${esc(owner.title)}</span></button><span>${level}</span></div>`:'')+
  textField('title',a.title,'标题','text','aria-label="任务名称" required maxlength="150"')+
  `<div class="taskProperties">
- ${field('截止日期',dateButton(a.due))}
+ ${field('截止日期',draftDeadline())}
  </div>
  <div class="row between"><b>子任务</b>${btn('newLine','添加子任务','Plus')}</div>
  <section id="lines"></section><button type="button" data-a="newLine" class="inneradd">${I('Plus')}添加子任务</button>
@@ -671,6 +920,7 @@ function showTask(t,s=1,d='',context={}){
    for(let p=owner;p;p=parentOf(p.id))blocked.add(p.id)
    if(a.subs.some(row=>blocked.has(row.taskId)))return fail('不能关联自己或上级任务')
    const record={...a,status:groupStatus(a.status),title:f.title.trim(),project:f.project??a.project,subs:a.subs.filter(x=>x.name.trim()).map(x=>({...x,name:x.name.trim()}))}
+   deriveDeadline(record,new Map(data.tasks.map(t=>[t.id,t])),true)
    if(record.subs.some(x=>x.taskId&&record.subs.some(y=>y!==x&&(y.taskId===x.taskId||normal(y.name)===normal(x.name)))))return fail('该任务已在清单中，请移除重复项')
    if(a.subs.some(row=>peers.has(row.taskId)))return fail('同一任务不能同时作为子任务和平级关联任务')
    const estimated=JSON.stringify(workspace).length-JSON.stringify(get(record.id)||{}).length+JSON.stringify(record).length
@@ -688,7 +938,7 @@ function showTask(t,s=1,d='',context={}){
    }else if(fresh)data.tasks.unshift(record)
    else data.tasks[data.tasks.indexOf(t)]=record
    if(t)for(const row of t.subs){
-    if(row.nested&&row.taskId&&!record.subs.some(x=>x.taskId===row.taskId))deleteTree(get(row.taskId))
+    if(row.nested&&row.taskId&&!record.subs.some(x=>x.taskId===row.taskId))deleteTree(get(row.taskId),form.keepChildren.has(row.taskId))
    }
    savePeers(record.id,peers)
    record.subs.forEach(updateLinked)
@@ -721,6 +971,7 @@ function showTask(t,s=1,d='',context={}){
  drawAssets()
  initNotes(a)
  const form=dlg.querySelector('form')
+ form.keepChildren=new Set()
  initPeers(form,a,owner,source,peers)
  const snapshot=()=>JSON.stringify([a,[...peers.keys()],[...new FormData(form)]])
  const initial=snapshot()
@@ -736,14 +987,14 @@ function line(s){
   `<button type="button" data-a="openLine" class="detailLink row grow" title="打开子任务详情，保留已填写的修改">${I('Link2')}<span class="grow">${esc(s.name)}</span>${I('ChevronRight')}</button>`:
   '<input type="text" required maxlength="150" placeholder="子任务名称" class="field grow" aria-label="子任务名称">'+btn('openLine','保存并打开子任务','ChevronRight')
  const linked=s.taskId&&!s.nested
- return `<div class="sub row"><input type="checkbox" aria-label="完成" ${s.done?'checked':''}>${name}${dateButton(s.due,true)}${btn('removeLine',linked?'取消关联并移回看板':'移除子任务',linked?'Link2':'X')}</div>`
+ return `<div class="sub row"><input type="checkbox" aria-label="完成" ${s.done?'checked':''}>${name}${dateButton(s.due,true,deadlineLocked(get(s.taskId)))}${btn('removeLine',linked?'取消关联并移回看板':'移除子任务',linked?'Link2':'X')}</div>`
 }
 dlg.addEventListener('input',e=>{
  const row=e.target.closest('#lines .sub')
  if(!row)return
  const sub=draft.subs[$$('#lines .sub').indexOf(row)]
  const input=e.target
- if(input.type==='checkbox')sub.done=input.checked
+ if(input.type==='checkbox'){sub.done=input.checked;refreshDraftDeadline()}
  else if(input.type==='text')sub.name=input.value
 })
 function drawAssets(){
@@ -896,14 +1147,70 @@ function editSub(owner,index,trail=[]){
  const task=checklistTask(owner,row)
  showTask(task,0,'',{owner,source:row,trail})
 }
-// Only native descendants belong to the deleted branch. Existing linked tasks survive.
-function deleteTree(root){
- if(!root)return
+// Linked tasks belong to the dashboard. Only follow children created in this branch.
+function deletionBranch(root){
  const ids=new Set([root.id])
  const byId=new Map(data.tasks.map(t=>[t.id,t]))
- for(const id of ids)for(const row of byId.get(id)?.subs||[])if(row.nested&&row.taskId)ids.add(row.taskId)
- data.tasks=data.tasks.filter(t=>!ids.has(t.id))
+ let linked=false
+ for(const id of ids)for(const row of byId.get(id)?.subs||[]){
+  if(row.taskId&&row.nested)ids.add(row.taskId)
+  else if(row.taskId)linked=true
+ }
+ return {ids,linked}
+}
+function deleteTree(root,keepChildren=false){
+ if(!root)return
+ const ids=keepChildren?new Set([root.id]):deletionBranch(root).ids
+ // Existing child records become roots when the parent goes away. Plain
+ // checklist entries need their own records to keep their dates and progress.
+ const promoted=keepChildren?root.subs.filter(row=>!row.taskId).map(row=>checklistTask(root,row)):[]
+ data.tasks=data.tasks.flatMap(t=>t===root?promoted:ids.has(t.id)?[]:[t])
  if(data.peerLinks)data.peerLinks=sameLevelLinks(data.tasks,data.peerLinks.filter(pair=>!pair.some(id=>ids.has(id))))
+}
+function confirmTaskDeletion(task,onRemove){
+ const nested=!!onRemove
+ const panel=nested?document.createElement('dialog'):dlg
+ if(nested){
+  document.body.append(panel)
+  panel.onclose=()=>panel.remove()
+  panel.onclick=e=>{
+   if(e.target.closest('[data-a="close"]')){
+    e.stopPropagation()
+    panel.close()
+   }
+  }
+ }
+ const hasChildren=task.subs.some(row=>!row.taskId||row.nested)
+ const linked=task.subs.length&&deletionBranch(task).linked
+ const title=hasChildren?'删除母任务':'删除任务'
+ const question=hasChildren?'删除「'+esc(task.title)+'」，是否一并删除子任务？':'确认删除「'+esc(task.title)+'」？'
+ modal(title,`<p class="deleteSummary">${question}</p>
+ ${hasChildren?`<div class="deleteChoices">
+  <label><input type="radio" name="childAction" value="keep"><span>保留子任务<small>子任务转为独立卡片，下级结构不变。</small></span></label>
+  <label><input type="radio" name="childAction" value="delete" checked><span>一同删除<small>删除母任务及其所有层级的子任务。</small></span></label>
+ </div>`:''}
+ ${linked?'<p>关联进来的已有任务会保留，解除关联后回到看板。</p>':''}
+ ${nested?'<p>保存上级任务后生效。</p>':''}`,f=>{
+  const keep=hasChildren&&f.childAction!=='delete'
+  if(nested){
+   panel.close()
+   onRemove(keep)
+   return
+  }
+  backup()
+  deleteTree(task,keep)
+  if(JSON.stringify(workspace).length>2450000){
+   loadWorkspace(JSON.parse(restore))
+   dlg.close()
+   return toast('工作空间容量不足，未删除任务')
+  }
+  commit(keep?'已删除母任务，子任务已保留':'已删除任务',true,8000)
+ },hasChildren?'一同删除':'确认删除','','',panel)
+ const submit=panel.querySelector('footer .primary')
+ panel.querySelector('form').onchange=e=>{
+  if(e.target.name==='childAction')submit.textContent=e.target.value==='keep'?'仅删除母任务':'一同删除'
+ }
+ panel.querySelector('footer [data-a="close"]').focus()
 }
 function activate(board,keepUndo=false){
  loadWorkspace(workspace,board.id)
@@ -917,27 +1224,32 @@ function uniqueName(base){
  while(workspace.dashboards.some(b=>b.name===name))name=base+' '+i++
  return name
 }
-function chooseCopyTarget(task){
+function chooseDashboard(task,moving=false){
+ const verb=moving?'移动':'复制'
  const targets=workspace.dashboards.filter(b=>b!==current)
  const choices=targets.map(b=>`<div class="boardChoice row">
-  <button type="button" class="grow row" data-a="copyTo:${task.id}:${b.id}">${I('LayoutDashboard')}<span class="grow clip">${esc(b.name)}</span>${I('ArrowRight')}</button>
+  <button type="button" class="grow row" data-a="${moving?'moveTo':'copyTo'}:${task.id}:${b.id}">${I('LayoutDashboard')}<span class="grow clip">${esc(b.name)}</span>${I('ArrowRight')}</button>
  </div>`).join('')
- modal('复制到其他 Dashboard',`<p>将「${esc(task.title)}」和全部下级任务复制到</p>`+
+ modal(verb+'到其他 Dashboard',`<p>将「${esc(task.title)}」和全部下级任务${verb}到</p>`+
   (choices||'<p>还没有其他 Dashboard。</p><button type="button" class="primary" data-a="dashboard">新建 Dashboard</button>'))
 }
-function copyToDashboard(root,targetId){
+function copyToDashboard(root,targetId){return transferTask(root,targetId,false)}
+function transferTask(root,targetId,moving=true){
  const target=workspace.dashboards.find(b=>b.id===targetId)
  if(!target||target===current||!root)return fail('请选择其他 Dashboard')
+ if(moving&&(get(root.id)!==root||parentOf(root.id)))return fail('只能移动一级任务')
  const dest=target.content
+ const occupied=new Set(dest.tasks.map(t=>t.id))
+ const newKey=id=>moving&&!occupied.has(id)?id:uid()
  const projects=[...dest.projects],copies=[]
  const source=new Map(data.tasks.map(t=>[t.id,t]))
  // Stage the complete branch before changing the destination. Preserve checklist order.
- const ids=new Map([[root.id,uid()]])
+ const ids=new Map([[root.id,newKey(root.id)]])
  for(const [oldId,newId] of ids){
   const task=source.get(oldId)
-  if(!task)return fail('关联任务缺失，未复制')
+  if(!task)return fail('关联任务缺失')
   const category=proj(task.project)
-  if(!category)return fail('找不到任务分类，未复制')
+  if(!category)return fail('找不到任务分类')
   let mapped=projects.find(p=>normal(p.name)===normal(category.name))
   if(!mapped){
    mapped={...structuredClone(category),id:uid()}
@@ -946,12 +1258,24 @@ function copyToDashboard(root,targetId){
   const copy=structuredClone(task)
   copy.id=newId
   copy.status=groupStatus(copy.status)
+  delete copy.groupId
   copy.project=mapped.id
-  copy.archived=false
+  delete copy.archiveGroupId
+  if(moving&&task.archiveGroupId){
+   const old=data.archiveGroups?.find(g=>g.id===task.archiveGroupId)
+   const group=old&&dest.archiveGroups?.find(g=>normal(g.name)===normal(old.name))
+   if(group)copy.archiveGroupId=group.id
+  }
+  if(!moving)copy.archived=false
+  if(moving&&task.groupId){
+   const old=data.groups?.find(g=>g.id===task.groupId)
+   const group=old&&dest.groups?.find(g=>normal(g.name)===normal(old.name))
+   if(group)copy.groupId=group.id
+  }
   for(const row of copy.subs){
    if(!row.taskId)continue
-   if(ids.has(row.taskId))return fail('子任务关联重复，未复制')
-   const childId=uid()
+   if(ids.has(row.taskId))return fail('子任务关联重复')
+   const childId=newKey(row.taskId)
    ids.set(row.taskId,childId)
    row.taskId=childId
   }
@@ -959,7 +1283,7 @@ function copyToDashboard(root,targetId){
  }
  const names=new Set(dest.tasks.map(t=>normal(t.title)))
  let n=1
- while(names.has(normal(copies[0].title))){
+ while(!moving&&names.has(normal(copies[0].title))){
   const suffix=n===1?'（副本）':'（副本 '+n+'）'
   copies[0].title=root.title.slice(0,150-suffix.length).trimEnd()+suffix
   n++
@@ -967,11 +1291,27 @@ function copyToDashboard(root,targetId){
  const content={...dest,projects,tasks:[...copies,...dest.tasks]}
  const internal=(data.peerLinks||[]).filter(pair=>pair.every(id=>ids.has(id))).map(pair=>pair.map(id=>ids.get(id)))
  if(internal.length)content.peerLinks=[...(dest.peerLinks||[]),...internal]
- const next={...workspace,dashboards:workspace.dashboards.map(b=>b===target?{...b,content}:b)}
- if(JSON.stringify(next).length>2450000)return fail('工作空间容量不足，未复制。请减少参考图后重试。')
- backup()
- target.content=content
- commit('已复制到「'+target.name+'」',true,8000)
+ // Validate both sides before committing a single, undoable workspace update.
+ const remaining={...data}
+ let disconnected=0
+ if(moving){
+  remaining.tasks=data.tasks.filter(t=>!ids.has(t.id))
+  if(remaining.tasks.some(t=>t.subs.some(row=>ids.has(row.taskId))))return fail('存在重复关联，无法移动')
+  if(data.peerLinks){
+   remaining.peerLinks=data.peerLinks.filter(pair=>!pair.some(id=>ids.has(id)))
+   disconnected=data.peerLinks.length-internal.length-remaining.peerLinks.length
+  }
+ }
+ const next={...workspace,dashboards:workspace.dashboards.map(b=>b===target?{...b,content}:b===current?{...b,content:remaining}:b)}
+ if(JSON.stringify(next).length>2450000)return fail('工作空间容量不足，请减少参考图后重试。')
+ function apply(){
+  backup()
+  if(moving)Object.assign(data,remaining)
+  target.content=content
+  commit((moving?'已移动到「':'已复制到「')+target.name+'」',true,8000)
+ }
+ if(disconnected)return modal('移动到其他 Dashboard',`<p>将「${esc(root.title)}」及全部下级任务移动到「${esc(target.name)}」会解除与原看板的 ${disconnected} 组平级关联。关联的其他任务仍保留在原看板。</p>`,apply,'确认移动')
+ apply()
 }
 function workspaceHome(){
  const boards=workspace.dashboards.map(b=>{
@@ -1030,23 +1370,72 @@ function editDashboard(board){
  if(board)dlg.querySelector('[name=name]').select()
 }
 function editProject(p){
- let color=p?.color||colors[data.projects.length%colors.length]
- modal(p?'编辑分类':'新建分类',field('分类名称',textField('name',p?.name||'','例如：品牌活动','text','required maxlength="30"'))+'<label>分类颜色</label><div class="row">'+colors.map(c=>`<button type="button" aria-label="${c}" data-color="${c}" class="swatch ${c===color?'sel':''}" style="--t:${c}"></button>`).join('')+'</div>',f=>{
-  let name=f.name.trim()
-  if(!name||data.projects.some(x=>x!==p&&x.name===name))return fail('请填写不重复的分类名称')
-  backup();let rec=p||{id:uid(),icon:'Folder'};Object.assign(rec,{name,color})
-  if(!p)data.projects.push(rec)
-  scope=rec.id;filter='all';commit('分类已保存')
- })
- $$('.swatch').forEach(b=>b.onclick=()=>{$('.swatch.sel').classList.remove('sel');b.classList.add('sel');color=b.dataset.color})
+ const color=p?.color||colors[data.projects.length%colors.length]
+ const palette=colors.map(c=>`<button type="button" aria-label="${c}" data-color="${c}" class="swatch" style="--t:${c}"></button>`).join('')
+ modal(p?'编辑分类':'新建分类',
+  field('分类名称',textField('name',p?.name||'','例如：品牌活动','text','required maxlength="30"'))+
+  `<div class="projectColors">
+   <label for="projectColor">分类颜色</label>
+   <div class="row">${palette}</div>
+   <label class="customColor row"><input id="projectColor" type="color" name="color" value="${esc(color)}">自定义颜色 <span></span></label>
+  </div>`,f=>{
+   const name=f.name.trim()
+   if(!name||data.projects.some(x=>x!==p&&normal(x.name)===normal(name)))return fail('请填写不重复的分类名称')
+   backup()
+   if(p)Object.assign(p,{name,color:f.color})
+   else{
+    const rec={id:uid(),name,color:f.color,icon:'Folder'}
+    data.projects.push(rec)
+    scope=rec.id;filter='all'
+   }
+   commit('分类已保存',true)
+  },p?'保存':'创建',p?`<button type="button" class="action danger projectDelete" data-a="deleteProject:${p.id}">${I('Trash2')}删除分类</button>`:'')
+ const picker=$('#projectColor')
+ function refreshColor(){
+  $('.customColor span').textContent=picker.value.toUpperCase()
+  for(const b of $$('.projectColors .swatch')){
+   const selected=b.dataset.color===picker.value
+   b.classList.toggle('sel',selected)
+   b.setAttribute('aria-pressed',selected)
+  }
+ }
+ picker.oninput=refreshColor
+ for(const b of $$('.projectColors .swatch'))b.onclick=()=>{picker.value=b.dataset.color;refreshColor()}
+ refreshColor()
+}
+function confirmProjectDeletion(p){
+ if(!p)return
+ const remaining=data.projects.filter(x=>x!==p)
+ const affected=data.tasks.filter(t=>t.project===p.id)
+ const fallback=p.name==='未分类'?'默认分类':'未分类'
+ const preferred=remaining.find(x=>x.name==='未分类')||remaining[0]
+ let detail=''
+ if(!remaining.length)detail='<p>这是最后一个分类。删除后将自动创建「'+fallback+'」作为默认分类。</p>'
+ else if(affected.length)detail=field('移至分类',`<select class="field" name="destination">${options(remaining.map(x=>[x.id,x.name]),preferred.id)}</select>`)
+ modal('删除分类',`<div class="projectRemoval"><p>确定删除「${esc(p.name)}」吗？</p>
+  ${affected.length?`<p>这个分类下的 ${affected.length} 项任务（含子任务和已归档任务）会移到${remaining.length?'所选分类':'「'+fallback+'」'}，完成和归档状态保持不变。</p>`:''}
+  ${detail}</div>`,f=>{
+   const target=remaining.length?remaining.find(x=>x.id===f.destination):{id:uid(),name:fallback,color:colors[0],icon:'Folder'}
+   if(affected.length&&!target)return fail('请选择接收任务的分类')
+   backup()
+   if(!remaining.length)remaining.push(target)
+   for(const t of affected)t.project=target.id
+   data.projects=remaining
+   if(scope===p.id){scope='all';filter='all'}
+   commit('已删除分类「'+p.name+'」',true,8000)
+  },'确认删除')
 }
 function search(){
  modal('搜索任务',textField('query','','搜索名称、子任务、项目描述…')+'<div id="matches"></div>')
  const q=dlg.querySelector('[name=query]')
+ const childIds=new Set(data.tasks.flatMap(t=>t.subs.map(s=>s.taskId).filter(Boolean)))
+ const roots=[],children=[]
+ for(const task of data.tasks)(childIds.has(task.id)?children:roots).push(task)
+ const ordered=roots.concat(children)
  q.oninput=()=>{
   const term=q.value.trim().toLowerCase()
-  const a=data.tasks.filter(t=>[t.title,t.notes,...t.subs.map(s=>s.name)].join(' ').toLowerCase().includes(term))
-  $('#matches').innerHTML=a.map(t=>`<button type="button" style="width:100%;text-align:left" class="listrow" data-a="edit:${t.id}">${status(t.status)}<span class="clip grow">${esc(t.title)}</span><small>${t.archived?'已归档':esc(proj(t.project).name)}</small></button>`).join('')||'<p>没有匹配的任务</p>'
+  const a=ordered.filter(t=>[t.title,t.notes,...t.subs.map(s=>s.name)].join(' ').toLowerCase().includes(term))
+  $('#matches').innerHTML=a.map(t=>`<button type="button" style="width:100%;text-align:left" class="listrow" data-a="edit:${t.id}">${status(taskGroup(t),t)}<span class="clip grow">${esc(t.title)}</span><small>${t.archived?'已归档':esc(proj(t.project).name)}</small></button>`).join('')||'<p>没有匹配的任务</p>'
  }
  q.oninput()
 }
@@ -1077,9 +1466,10 @@ $('#import').onchange=async e=>{
   for(const b of incoming.dashboards){
   if(typeof b.name!=='string'||!b.name.trim())throw Error()
   const obj=b.content
+  for(const groups of [obj.groups,obj.archiveGroups])if(groups!==undefined&&(!valid(groups)||!groups.every(g=>typeof g.name==='string'&&g.name.trim()&&g.name.length<=32)))throw Error()
   if(!valid(obj.projects)||!obj.projects.length||!valid(obj.tasks)||JSON.stringify(obj).length>2450000||
-  !obj.projects.every(p=>typeof p.name==='string'&&colors.includes(p.color)&&[...projectIcons,'Folder'].includes(p.icon))||
-  !obj.tasks.every(t=>typeof t.title==='string'&&typeof t.notes==='string'&&[0,1,2].includes(t.status)&&[0,1,2,3].includes(t.priority)&&obj.projects.some(p=>p.id===t.project)&&okDate(t)&&['red','blue',''].includes(t.cover)&&t.subs.every(s=>typeof s.name==='string'&&typeof s.done==='boolean'&&okDate(s))&&t.images.every(i=>typeof i==='string'&&/^data:image\/(webp|png);base64,[a-zA-Z0-9+/=]+$/.test(i))))throw Error()
+  !obj.projects.every(p=>typeof p.name==='string'&&typeof p.color==='string'&&/^#[a-f0-9]{6}$/i.test(p.color)&&[...projectIcons,'Folder'].includes(p.icon))||
+  !obj.tasks.every(t=>typeof t.title==='string'&&typeof t.notes==='string'&&[0,1,2].includes(t.status)&&[0,1,2,3].includes(t.priority)&&obj.projects.some(p=>p.id===t.project)&&okDate(t)&&(!t.manualDeadline||okDate(t.manualDeadline))&&['red','blue',''].includes(t.cover)&&t.subs.every(s=>typeof s.name==='string'&&typeof s.done==='boolean'&&okDate(s))&&t.images.every(i=>typeof i==='string'&&/^data:image\/(webp|png);base64,[a-zA-Z0-9+/=]+$/.test(i))))throw Error()
   const owners=new Map(),ids=new Set(obj.tasks.map(t=>t.id))
   for(const t of obj.tasks)for(const sub of t.subs){
    if(!sub.taskId)continue
@@ -1119,18 +1509,26 @@ $('#import').onchange=async e=>{
  }catch{fail('请使用有效的 Q Workspace 备份文件')}
 }
 function move(t,to,target,after=false){
+ if(scope==='archive'&&!moveGroups(t).includes(to))return toast('归档分组不会改变任务的完成状态，请选择自定义分组')
  if(sort==='urgent'&&target){
-  if(groupStatus(t.status)===to)return toast('请先切换为手动排序，再调整组内顺序')
+  if(taskGroup(t)===to)return toast('请先切换为手动排序，再调整组内顺序')
   target=null
  }
  backup()
- if(t.status!==to&&to===2&&data.auto)t.archived=true
- t.status=to
+ if(scope==='archive'){
+  if(customGroup(to))t.archiveGroupId=customGroup(to).id
+  else delete t.archiveGroupId
+ }else{
+  if(t.status!==to&&to===2&&data.auto)t.archived=true
+  t.status=groupStatus(to)
+  if(customGroup(to))t.groupId=customGroup(to).id
+  else delete t.groupId
+ }
  if(target&&target!==t){
   data.tasks.splice(data.tasks.indexOf(t),1);data.tasks.splice(data.tasks.indexOf(target)+(after?1:0),0,t)
   sort='manual'
  }
- commit(t.archived?'已归档':('已移入「'+statuses[to]+'」'),true)
+ commit(t.archived&&scope!=='archive'?'已归档':('已移入「'+groupName(to)+'」'),true)
 }
 // A linked checklist row references the original record; only root tasks get cards.
 function parentOf(id){return data.tasks.find(t=>t.subs.some(s=>s.taskId===id))}
@@ -1139,8 +1537,7 @@ function updateLinked(s){
  const child=get(s.taskId)
  if(!child)return
  child.title=s.name
- child.due=s.due
- child.dueTime=s.dueTime||''
+ if(!deadlineLocked(child))assignDeadline(child,s)
  child.status=s.done?2:1
 }
 function detach(task){
@@ -1200,7 +1597,7 @@ function picker(input,container,parent,pick,skip=null){
   if(!duplicate&&!matches.some(t=>normal(t.title)===term))items.push(null)
   menu.innerHTML=`<div class="suggestTitle">${duplicate?'已在子任务中':matches.length?'选择已有任务，移入此清单':'没有匹配的已有任务'}</div>`+
    items.map((t,i)=>`<button type="button" role="option" id="${menu.id}-${i}" data-idx="${i}" tabindex="-1">${t?
-   `${status(t.status)}<span class="grow">${marked(t.title,term)}<small>${esc(proj(t.project).name)} · ${statuses[groupStatus(t.status)]}${t.due?' · '+dateText(t.due):''}</small></span>${I('Link2')}`:
+   `${status(taskGroup(t),t)}<span class="grow">${marked(t.title,term)}<small>${esc(proj(t.project).name)} · ${esc(groupName(taskGroup(t),t))}${t.due?' · '+dateText(t.due):''}</small></span>${I('Link2')}`:
    `${I('Plus')}<span class="grow">新建「${esc(input.value.trim())}」</span>`}</button>`).join('')
   menu.hidden=false;menu.scrollTop=0
   input.setAttribute('aria-expanded','true')
@@ -1258,6 +1655,7 @@ function newSub(el,t){
 function addDraftLine(){
  const s={name:'',done:false,due:''}
  draft.subs.push(s)
+ refreshDraftDeadline()
  $('#lines').insertAdjacentHTML('beforeend',line(s))
  const row=$('#lines .sub:last-child'),input=row.querySelector('input[type=text]')
  input.placeholder='搜索或新建子任务'
@@ -1266,6 +1664,7 @@ function addDraftLine(){
   if(choice.taskId)Object.assign(s,choice)
   else s.name=choice.name
   row.nextElementSibling.remove()
+  refreshDraftDeadline()
   row.outerHTML=line(s)
   draft.open=true
  },s)
@@ -1299,6 +1698,7 @@ document.addEventListener('click',e=>{
  case 'scope':mobileLane=0;scope=id;filter='all';if(id==='today')view=0;window.scrollTo(0,0);break
  case 'search':search();return
  case 'project':editProject(proj(id));return
+ case 'deleteProject':return confirmProjectDeletion(proj(id))
  case 'settings':settings();return
  case 'export':download();return
  case 'import':$('#import').click();return
@@ -1308,19 +1708,25 @@ document.addEventListener('click',e=>{
  case 'filter':case 'sort':return menu(el,Object.entries(a==='filter'?filters:sorts).filter(([k])=>scope!=='today'||k!=='empty').map(([k,v])=>['set'+a+':'+k,v,null,(a==='filter'?filter:sort)===k]))
  case 'setfilter':filter=id;break
  case 'setsort':sort=id;break
+ case 'parseDoc':return documentImport()
  case 'new':showTask(null,+id,j);return
  case 'edit':showTask(t);return
  case 'expand':t.open=!t.open;break
  case 'expandAll':{const ar=results(),open=!ar.some(t=>t.open);ar.forEach(t=>t.open=open&&t.subs.length>0);break}
- case 'lane':return menu(el,[['openLane:'+id,'展开子任务','ChevronsUpDown'],['shutLane:'+id,'收起子任务','ChevronsDownUp'],...(id==='2'&&scope!=='archive'&&scope!=='today'?[['archiveLane','归档本组任务','Archive']]:[])])
+ case 'newGroup':return editGroup()
+ case 'renameGroup':return editGroup(+id)
+ case 'deleteGroup':return removeGroup(+id)
+ case 'lane':return menu(el,[['openLane:'+id,'展开子任务','ChevronsUpDown'],['shutLane:'+id,'收起子任务','ChevronsDownUp'],...(+id>=3&&scope!=='today'?[null,['renameGroup:'+id,'重命名分组','Pencil'],['deleteGroup:'+id,'删除分组','Trash2']]:[]),...(id==='2'&&scope!=='archive'&&scope!=='today'?[['archiveLane','归档本组任务','Archive']]:[])])
  case 'openLane':case 'shutLane':results().filter(t=>laneFor(t)===+id).forEach(t=>t.open=a==='openLane'&&t.subs.length>0);break
  case 'archiveLane':{let ar=results().filter(t=>t.status===2);return confirmAction('归档已完成任务','将当前视图中的 '+ar.length+' 个已完成任务移入归档？',()=>ar.forEach(t=>t.archived=true))}
- case 'more':return menu(el,[['edit:'+id,'编辑详情','Pencil'],['copyTask:'+id,'复制到其他 Dashboard','Copy'],null,['','移至分组'],...statusIds.map(i=>['move:'+id+':'+i,statuses[i],i,groupStatus(t.status)===i]),null,['archive:'+id,t.archived?'取消归档':'归档任务',t.archived?'ArchiveRestore':'Archive'],['delete:'+id,'删除任务','Trash2']])
- case 'copyTask':return chooseCopyTarget(t)
+ case 'more':return menu(el,[['edit:'+id,'编辑详情','Pencil'],['moveTask:'+id,'移动到其他 Dashboard','ArrowRight'],['copyTask:'+id,'复制到其他 Dashboard','Copy'],null,['','移至分组'],...moveGroups(t).map(i=>['move:'+id+':'+i,groupName(i),i,taskGroup(t)===i]),null,['archive:'+id,t.archived?'取消归档':'归档任务',t.archived?'ArchiveRestore':'Archive'],['delete:'+id,'删除任务','Trash2']])
+ case 'moveTask':return chooseDashboard(t,true)
+ case 'moveTo':return transferTask(t,j)
+ case 'copyTask':return chooseDashboard(t)
  case 'copyTo':return copyToDashboard(t,j)
  case 'move':return move(t,+j)
  case 'archive':backup();t.archived=!t.archived;return commit(t.archived?'已归档':'已恢复任务',true)
- case 'delete':return confirmAction('删除任务','确认删除「'+t.title+'」及其子任务？',()=>deleteTree(t))
+ case 'delete':return confirmTaskDeletion(t)
  case 'detach':return detach(t)
  case 'check':{
   backup();t.subs[j].done=!t.subs[j].done;updateLinked(t.subs[j])
@@ -1338,11 +1744,20 @@ document.addEventListener('click',e=>{
  case 'removeLine':{let r=el.closest('.sub'),index=$$('#lines .sub').indexOf(r)
   const item=draft.subs[index]
   const name=item.name.trim()||'未命名子任务'
+  const remove=keep=>{
+   if(keep)dlg.querySelector('form').keepChildren.add(item.taskId)
+   draft.subs.splice(index,1)
+   if(r.nextElementSibling?.matches('.suggestions'))r.nextElementSibling.remove()
+   r.remove()
+   refreshDraftDeadline()
+  }
+  const child=item.nested&&get(item.taskId)
+  if(child?.subs.length)return confirmTaskDeletion(child,remove)
   const prompt=item.taskId&&!item.nested
    ?'确认解除「'+name+'」的关联？保存后该任务将回到看板。'
-   :'确认删除子任务「'+name+'」？保存后生效。'+(item.nested?'其下级任务也会一并删除。':'')
-  if(!confirm(prompt))return
-  draft.subs.splice(index,1);if(r.nextElementSibling?.matches('.suggestions'))r.nextElementSibling.remove();r.remove();return}
+   :'确认删除子任务「'+name+'」？保存后生效。'
+  if(confirm(prompt))remove(false)
+  return}
  case 'upload':$('#picture').click();return
  case 'removeImage':draft.images.splice(+id,1);drawAssets();return
  case 'undo':if(restore){loadWorkspace(JSON.parse(restore));if(!proj(scope)&&!scopes[scope])scope='all';restore=null;commit('已撤销')}return
@@ -1351,37 +1766,144 @@ document.addEventListener('click',e=>{
  save();render()
 })
 const asideVisible=()=>matchMedia('(min-width:1021px)').matches
-function clearDrop(){$$('.over,.before,.after').forEach(el=>el.classList.remove('over','before','after'))}
-function stopDrag(){drag='';clearDrop();$('.dragging')?.classList.remove('dragging')}
+let hold,dragLabel,navTimer
+function clearDrop(){
+ $$('.over,.before,.after,.dropBoard').forEach(el=>el.classList.remove('over','before','after','dropBoard'))
+}
+function stopDrag(){
+ clearTimeout(hold?.timer)
+ hold=null
+ if(!drag)return
+ drag=''
+ clearInterval(navTimer)
+ clearDrop()
+ $('.dragging')?.classList.remove('dragging')
+ app.classList.remove('dragReveal','dragBoards','dragEdge')
+ dragLabel?.remove()
+ dragLabel=null
+}
+function beginDrag(card){
+ clearPeerHighlight()
+ closeMenu()
+ drag=card.dataset.id
+ card.classList.add('dragging')
+ if(workspace.dashboards.length>1){
+  app.classList.add('dragBoards')
+  if(!$('aside').offsetWidth&&!hold)app.classList.add('dragEdge')
+ }
+}
+function boardTarget(el){
+ const row=el?.closest('.dashboardRow')
+ if(row&&row.dataset.board!==current.id)return row
+}
+function pointAtBoard(el,x,y){
+ clearDrop()
+ clearInterval(navTimer)
+ if(workspace.dashboards.length<2)return
+ const aside=$('aside')
+ if(x<48&&!aside.offsetWidth){
+  app.classList.add('dragReveal')
+  el=document.elementFromPoint(x,y)
+ }
+ const row=boardTarget(el)
+ row?.classList.add('dropBoard')
+ if(el?.closest('aside')){
+  const nav=$('.navscroll'),box=nav.getBoundingClientRect()
+  const dy=y<box.top+25?-10:y>box.bottom-25?10:0
+  if(dy)navTimer=setInterval(()=>{
+   const old=nav.scrollTop
+   nav.scrollTop+=dy
+   if(old===nav.scrollTop)return clearInterval(navTimer)
+   clearDrop()
+   boardTarget(document.elementFromPoint(x,y))?.classList.add('dropBoard')
+  },35)
+ }
+ return row
+}
+function dropOnBoard(row){
+ const task=get(drag)
+ stopDrag()
+ if(row&&task)transferTask(task,row.dataset.board)
+}
 app.ondragstart=e=>{
  const c=e.target.closest('.card')
- if(scope==='today'||!c||e.target.closest('input,.sublist'))return e.preventDefault()
- clearPeerHighlight()
- closeMenu();drag=c.dataset.id;e.dataTransfer.setData('text/plain',drag);e.dataTransfer.effectAllowed='move';c.classList.add('dragging')
+ if(hold||!c||e.target.closest('input,.sublist')||scope==='today'&&workspace.dashboards.length<2)return e.preventDefault()
+ beginDrag(c)
+ e.dataTransfer.setData('text/plain',drag)
+ e.dataTransfer.effectAllowed='move'
+ e.dataTransfer.setDragImage?.(c.querySelector('.cardHeading'),12,12)
 }
-app.ondragover=e=>{
- const lane=e.target.closest('.lane')
- if(!drag||!lane)return
- e.preventDefault();e.dataTransfer.dropEffect='move';clearDrop();lane.classList.add('over')
+document.addEventListener('dragover',e=>{
+ if(!drag||hold)return
+ const row=pointAtBoard(e.target,e.clientX,e.clientY)
+ const lane=scope!=='today'&&e.target.closest('.lane')
+ if(!row&&!lane)return
+ if(lane&&scope==='archive'&&+lane.dataset.index<3&&+lane.dataset.index!==archiveDefault(get(drag)))return
+ e.preventDefault()
+ e.dataTransfer.dropEffect='move'
+ if(row)return
+ lane.classList.add('over')
  const c=e.target.closest('.card')
  if(sort!=='urgent'&&c&&c.dataset.id!==drag)c.classList.add(e.clientY<c.getBoundingClientRect().top+c.offsetHeight/2?'before':'after')
-}
+})
 app.ondrop=e=>{
- const lane=e.target.closest('.lane')
- if(!drag||!lane)return
+ if(!drag||hold)return
  e.preventDefault()
+ const row=boardTarget(e.target)
+ if(row)return dropOnBoard(row)
+ const lane=e.target.closest('.lane')
+ if(!lane||scope==='today')return stopDrag()
  const c=e.target.closest('.card'),target=get(c?.dataset.id),t=get(drag),after=c?.classList.contains('after'),s=+lane.dataset.index
  stopDrag()
  if(t===target)return
- if(groupStatus(t.status)===s&&!target){
-  const last=results().filter(k=>groupStatus(k.status)===s).at(-1)
+ if(taskGroup(t)===s&&!target){
+  const last=results().filter(k=>taskGroup(k)===s).at(-1)
   if(t!==last)move(t,s,last,true)
  }else move(t,s,target,after)
 }
 document.ondragend=stopDrag
+window.addEventListener('blur',stopDrag)
+// A quick swipe still scrolls. Only capture touch movement after a long press.
+app.addEventListener('touchstart',e=>{
+ if(e.touches.length!==1)return stopDrag()
+ const card=e.target.closest('.card')
+ if(!card||drag||workspace.dashboards.length<2||e.target.closest('.sublist,.more,.meta,input'))return
+ const {clientX:x,clientY:y}=e.touches[0]
+ hold={x,y,timer:setTimeout(()=>{
+  if(!card.isConnected||dlg.open)return stopDrag()
+  beginDrag(card)
+  dragLabel=document.createElement('div')
+  dragLabel.className='laneGhost'
+  document.body.append(dragLabel)
+  touchLabel(x,y)
+ },400)}
+},{passive:true})
+function touchLabel(x,y,row){
+ dragLabel.textContent=row?'移至「'+row.querySelector('.clip').textContent+'」':$('aside').offsetWidth?'拖到其他 Dashboard':'← 拖到左侧打开看板列表'
+ dragLabel.style.left=Math.max(6,Math.min(innerWidth-dragLabel.offsetWidth-6,x-dragLabel.offsetWidth/2))+'px'
+ dragLabel.style.top=(y<85?y+32:y-75)+'px'
+}
+app.addEventListener('touchmove',e=>{
+ if(!hold)return
+ const {clientX:x,clientY:y}=e.touches[0]
+ if(!drag){
+  if(Math.hypot(x-hold.x,y-hold.y)>8)stopDrag()
+  return
+ }
+ e.preventDefault()
+ touchLabel(x,y,pointAtBoard(document.elementFromPoint(x,y),x,y))
+},{passive:false})
+app.addEventListener('touchend',e=>{
+ if(!hold)return
+ if(!drag)return stopDrag()
+ e.preventDefault()
+ const {clientX:x,clientY:y}=e.changedTouches[0]
+ dropOnBoard(boardTarget(document.elementFromPoint(x,y)))
+},{passive:false})
+app.addEventListener('touchcancel',stopDrag)
 document.addEventListener('keydown',e=>{
  if(!workspace)return
- if(e.key==='Escape'){closeMenu();if(e.target.closest('.entry')){render();return}if(drawer){drawer=false;render()}}
+ if(e.key==='Escape'){if(hold)stopDrag();closeMenu();if(e.target.closest('.entry')){render();return}if(drawer){drawer=false;render()}}
  if(dlg.open||e.target.matches('input,textarea,select'))return
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();search()}
  if(e.key==='n'&&!e.ctrlKey&&!e.metaKey&&scope!=='archive')showTask()

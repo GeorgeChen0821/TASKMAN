@@ -29,6 +29,7 @@ test('owner, second user, stale client, malformed import and concurrent writes',
  assert.equal((await call('me',value,version)).status,409)
 })
 import {runInNewContext} from 'node:vm'
+const clientSource=readFileSync('deadlines.js','utf8')+'\n'+readFileSync('app.js','utf8')
 import {readFileSync} from 'node:fs'
 import {setImmediate as tick} from 'node:timers/promises'
 test('two clients, conflict protection, offline retry and cold reload',async()=>{
@@ -80,7 +81,7 @@ test('dashboard menu, confirmation, cancel, current and inactive deletion, final
  const env={document:{querySelector:q=>nodes[q],addEventListener:(k,f)=>events[k]=f},window:{addEventListener(){}},
   setInterval(){},clearTimeout(){},setTimeout(fn,ms){env.duration=ms},icons:{},structuredClone,FormData:class extends Map{},
   innerWidth:390,innerHeight:780,matchMedia:()=>({matches:false}),save(){env.writes++},writes:0}
- runInNewContext(readFileSync('app.js','utf8')+`
+ runInNewContext(clientSource+`
  render=()=>{}
  const main=sample()
  main.tasks[0].subs.push(taskRow(main.tasks[1]))
@@ -130,10 +131,10 @@ test('dashboard menu, confirmation, cancel, current and inactive deletion, final
 test('deadline quick view groups actionable dates once and keeps normal status lanes',()=>{
  const stub={addEventListener(){}}
  const env={document:{...stub,querySelector:()=>stub},window:stub,icons:{},setInterval(){},assert}
- runInNewContext(readFileSync('app.js','utf8')+`
+ runInNewContext(clientSource+`
  loadWorkspace(wrapDashboard(sample()))
  scope='today'
- const task=(n,status=0)=>({...data.tasks[0],id:uid(),due:n===null?'':day(n),status,subs:[]})
+ const task=(n,status=0)=>({...sample().tasks[0],id:uid(),due:n===null?'':day(n),status,subs:[]})
  const items=[-1,0,1,3,4,6,7,8,12].map(n=>task(n))
  assert.equal(items.map(t=>dueTone(t.due,false)).join(','),'overdue,dueToday,red,yellow,yellow,,,,')
  assert.equal(dueTone(day(-1),true),'')
@@ -145,15 +146,20 @@ test('deadline quick view groups actionable dates once and keeps normal status l
  data.tasks=[...items,parent,child,task(null),task(3,2),{...task(1),archived:true}]
  assert.equal(results().length,10)
  assert.equal(laneFor(parent),2)
- assert.ok(deadline(parent).includes('子任务 明天'))
+ assert.ok(deadline(parent).includes('Deadline 明天'))
  parent.subs[0].done=true
+ assert.equal(results().length,10)
+ assert.equal(parent.due,day(8))
  assert.equal(laneFor(parent),0)
+ parent.due=''
+ assert.equal(results().length,9)
+ assert.equal(laneFor(parent),-1)
  const html=board(results())
  assert.equal(html.split('class="lane"').length-1,4)
  assert.ok(html.includes('deadlineBoard'))
  assert.ok(deadlineGroups.every(label=>html.includes(label)))
  assert.ok([8,7,3,-1].every(n=>html.includes('new:1:'+day(n))))
- assert.equal(html.split('class="card"').length-1,10)
+ assert.equal(html.split('class="card"').length-1,9)
  scope='all'
  assert.equal(laneFor(parent),1)
  assert.equal(board(results()).split('class="lane"').length-1,2)
@@ -204,7 +210,10 @@ test('MCP discovery, schedule import, revisions, completion and isolation',async
  assert.equal((await run({updateDates:true})).changeCount,2)
  const read=await invoke('read_tasks',{from:'2027-01-09',to:'2027-01-09'})
  assert.equal(read.tasks[0].subtasks.length,1)
- assert.equal(read.tasks[0].dueTime,'00:00')
+ assert.equal(read.tasks[0].dueTime,'11:45')
+ assert.equal(read.tasks[0].due,'2027-01-09')
+ const lock=await invoke('update_tasks',{dashboard:'OOH',version:read.version,changes:[{taskId:read.tasks[0].taskId,due:'2027-01-02'}]})
+ assert.match(lock.error,/自动确定/)
  assert.equal(read.tasks[0].subtasks[0].dueTime,'11:45')
  const taskId=read.tasks[0].taskId
  const edit={dashboard:'OOH',version:read.version,changes:[{taskId,subtask:'商场 LED',done:true,due:'2027-01-12',dueTime:'12:09'}]}
@@ -213,9 +222,21 @@ test('MCP discovery, schedule import, revisions, completion and isolation',async
  const after=await invoke('read_tasks')
  assert.equal(after.tasks[0].subtasks[0].dueTime,'12:09')
  assert.equal(after.tasks[0].status,'进行中')
+ assert.equal(after.tasks[0].due,'')
+ assert.equal(after.tasks[0].dueTime,undefined)
  assert.equal(after.tasks[0].subtasks[0].done,true)
  assert.equal(after.tasks[0].subtasks[0].due,'2027-01-12')
- assert.equal((await invoke('update_tasks',{...edit,version:after.version,changes:[{taskId,status:'已完成'}]})).saved,true)
+ const completed=await invoke('update_tasks',{...edit,version:after.version,changes:[{taskId,subtask:'广场',done:true}]})
+ const restored=(await invoke('read_tasks')).tasks[0]
+ assert.equal(restored.due,'2027-01-10')
+ assert.equal(restored.dueTime,'00:00')
+ const manual=await invoke('update_tasks',{...edit,version:completed.version,changes:[
+  {taskId,due:'2027-01-16',dueTime:'18:45'}]})
+ assert.equal(manual.saved,true)
+ const finished=(await invoke('read_tasks')).tasks[0]
+ assert.equal(finished.due,'2027-01-16')
+ assert.equal(finished.dueTime,'18:45')
+ assert.equal((await invoke('update_tasks',{...edit,version:manual.version,changes:[{taskId,status:'已完成'}]})).saved,true)
  assert.equal((await invoke('read_tasks',{unfinishedOnly:true})).tasks.length,0)
  assert.deepEqual((await (await call('agent')).json()).dashboards[0],w.dashboards[0])
 })
@@ -229,7 +250,7 @@ test('nested task dialogs, draft navigation, cycle exclusion and root-only cards
   window:stub,icons:{},setInterval(){},assert,structuredClone,matchMedia:()=>({matches:true}),
   FormData:class extends Map{constructor(f){super(Object.entries(f.fields))}},form,dialog,
   click:a=>events.click({target:{closest:q=>q==='[data-a]'?{dataset:{a}}:null}})}
- runInNewContext(readFileSync('app.js','utf8')+`
+ runInNewContext(clientSource+`
  initNotes=()=>{}
  commit=()=>dlg.close()
  loadWorkspace(wrapDashboard(sample()))
@@ -251,7 +272,8 @@ test('nested task dialogs, draft navigation, cycle exclusion and root-only cards
  form.fields={title:'二级改名'}
  form.openDetail(0)
  assert.equal(root.subs[0].name,'二级改名')
- assert.equal(root.subs[0].due,day(2))
+ assert.equal(root.subs[0].due,'')
+ assert.equal(data.tasks[1].manualDeadline.due,day(2))
  assert.equal(draft.title,'三级')
  assert.match(dialog.innerHTML,/三级任务/)
  assert.equal(candidates(draft,'',null).length,0)
@@ -305,13 +327,14 @@ test('copy via card menu preserves a private task hierarchy, categories, progres
  const env={document:{querySelector:q=>nodes[q]||stub,addEventListener:(k,f)=>events[k]=f},window:stub,icons:{},structuredClone,
   setTimeout(){},clearTimeout(){},setInterval(){},matchMedia:()=>({matches:true}),innerWidth:900,innerHeight:680,save(){},assert,nodes,
   click:a=>events.click({target:{closest:q=>q==='[data-a]'?{dataset:{a},getBoundingClientRect:()=>({right:300,bottom:80})}:null}})}
- runInNewContext(readFileSync('app.js','utf8')+`
+ runInNewContext(clientSource+`
  render=()=>{}
  loadWorkspace(wrapDashboard(sample()))
  const [root,child,leaf]=data.tasks
  root.status=1
  root.subs.push({...taskRow(child),nested:true})
  child.subs.push(taskRow(leaf))
+ deriveDeadlines(data.tasks)
  leaf.notes='保留资料'
  leaf.images=['data:image/png;base64,YQ==']
  const dest={id:'ooh',name:'OOH & <B>',content:{projects:[{...data.projects[0],id:'vid'}],tasks:[]}}
@@ -440,7 +463,7 @@ test('task note editor formats a range and pastes a picture at the cursor, then 
 test('drag widths persist per dashboard and deadline view and reset independently',()=>{
  const events={},stub={addEventListener(){}}
  const env={assert,window:stub,document:{...stub,querySelector:q=>q==='#app'?{addEventListener:(k,f)=>events[k]=f}:stub},events,setInterval(){},save(){}}
- runInNewContext(readFileSync('app.js','utf8')+`
+ runInNewContext(clientSource+`
  loadWorkspace(wrapDashboard(sample()))
  const first=data
  const lane={dataset:{index:'1'},getBoundingClientRect:()=>({width:800}),parentElement:{style:{setProperty(){}}}}
@@ -449,6 +472,13 @@ test('drag widths persist per dashboard and deadline view and reset independentl
  events.pointerdown({target,isPrimary:true,button:0,clientX:100,preventDefault(){}})
  h.onpointermove({clientX:180})
  h.onpointerup({type:'pointerup',clientX:180})
+ assert.equal(columnSizes(),'880px var(--default-width)')
+ const original=data.tasks
+ data.tasks=original.slice(0,4)
+ assert.equal(columnSizes(),'var(--default-width) var(--default-width)')
+ resizeLane(h,345,true)
+ assert.equal(columnSizes(),'345px var(--default-width)')
+ data.tasks=original
  assert.equal(columnSizes(),'880px var(--default-width)')
  scope='today'
  assert.ok(!columnSizes().includes('880px'))
@@ -482,6 +512,7 @@ test('minute deadlines only show while editing and survive draft, nested and sto
    first.status=1
    first.priority=3
    window.newInLane=lane=>showTask(null,lane)
+   delete first.manualDeadline
    first.due='2026-12-28'
    first.notes='子任务标题开头为原表发布时间'
    first.subs=[{name:'11:45 Release',due:'2026-12-28',done:false},{name:'Notes',due:'',done:false}]
@@ -518,13 +549,11 @@ test('minute deadlines only show while editing and survive draft, nested and sto
   click(child)
   assert.equal(clock(),'11:45')
   change('小时','00');change('分钟','00');apply()
+  assert.equal(find(pick).disabled,true)
   click(pick)
-  assert.equal(clock(),':')
-  click('[data-step="1"]')
-  click('[data-day="2027-01-04"]')
-  change('小时','23');change('分钟','59');apply()
-  assert.equal(find(pick).textContent,'2027/01/04')
-  assert.ok(!find('#dialog').textContent.includes('23:59'))
+  assert.equal(find('.datePicker'),null)
+  assert.equal(find(pick).textContent,'2026/12/28')
+  assert.ok(!find('#dialog').textContent.includes('00:00'))
   assert.equal(w.rootTask().due,'2026-12-28')
   save()
   const response=await call('clock',w.snapshot(),'empty')
@@ -532,7 +561,7 @@ test('minute deadlines only show while editing and survive draft, nested and sto
   w.reloadTasks(await (await call('clock')).text())
   assert.equal(w.rootTask().status,1)
   assert.equal(w.rootTask().priority,3)
-  assert.equal(w.rootTask().dueTime,'23:59')
+  assert.equal(w.rootTask().dueTime,'00:00')
   assert.equal(w.rootTask().subs[0].dueTime,'00:00')
   assert.equal(w.rootTask().subs[0].name,'Release')
   assert.ok(!w.readCard().match(/00:00|23:59/))
@@ -542,10 +571,11 @@ test('minute deadlines only show while editing and survive draft, nested and sto
   assert.equal(clock(),'00:00')
   change('分钟','08');apply();save()
   assert.equal(w.rootTask().subs[0].dueTime,'00:08')
+  assert.equal(w.rootTask().dueTime,'00:08')
   w.openFirst()
   click(child);click('[data-clear-time]');apply()
-  click(pick);click('[data-clear]');save()
-  assert.equal(w.rootTask().due,'')
+  save()
+  assert.equal(w.rootTask().due,'2026-12-28')
   assert.equal(w.rootTask().dueTime,'')
   assert.equal(w.rootTask().subs[0].due,'2026-12-28')
   assert.equal(w.rootTask().subs[0].dueTime,'')
@@ -565,10 +595,10 @@ test('minute deadlines only show while editing and survive draft, nested and sto
  }finally{await tick();w.close()}
 })
 
-test('each dashboard defaults to the earliest unfinished descendant, then the root date',()=>{
+test('each dashboard uses the earliest unfinished descendant and leaves undated parents last',()=>{
  const stub={addEventListener(){}}
  const env={document:{...stub,querySelector:()=>stub},window:stub,icons:{},setInterval(){},assert}
- runInNewContext(readFileSync('app.js','utf8')+`
+ runInNewContext(clientSource+`
  const base=sample()
  const root=(id,due='',subs=[],dueTime='')=>({...base.tasks[0],id,title:id,status:0,subs,due,dueTime,open:false})
  const row=(due,dueTime='',done=false)=>({name:'item',due,dueTime,done})
@@ -588,12 +618,12 @@ test('each dashboard defaults to the earliest unfinished descendant, then the ro
  const order=()=>results().map(t=>t.id).join(',')
  const manual=tasks.filter(t=>t!==nested).map(t=>t.id).join(',')
  const initial=JSON.stringify(base)
- assert.equal(order(),'overdue,fallback,deep,multi,imported,tie1,tie2,dateOnly,none,finished')
+ assert.equal(order(),'overdue,deep,multi,imported,tie1,tie2,dateOnly,none,fallback,finished')
  assert.equal(JSON.stringify(base),initial)
  multi.subs[1].done=true
- assert.equal(order(),'overdue,fallback,deep,imported,tie1,tie2,dateOnly,multi,none,finished')
+ assert.equal(order(),'overdue,deep,imported,tie1,tie2,dateOnly,multi,none,fallback,finished')
  deep.subs[0].done=true
- assert.equal(order(),'overdue,fallback,imported,tie1,tie2,dateOnly,multi,deep,none,finished')
+ assert.equal(order(),'overdue,imported,tie1,tie2,dateOnly,multi,deep,none,fallback,finished')
  deep.subs[0].done=false
  sort='manual'
  assert.equal(order(),manual)
@@ -601,7 +631,7 @@ test('each dashboard defaults to the earliest unfinished descendant, then the ro
  workspace.dashboards.push(other)
  activate(other)
  assert.equal(sort,'urgent')
- assert.ok(order().startsWith('overdue,fallback,deep,imported,'))
+ assert.ok(order().startsWith('overdue,deep,imported,'))
  sort='priority'
  activate(workspace.dashboards[0])
  assert.equal(sort,'urgent')
@@ -725,10 +755,10 @@ test('hover lights only direct peer cards across lanes and clears without editin
  const dom=new JSDOM('<div id="app"></div><div id="pop"></div><dialog></dialog><div id="msg"></div><input id="import">',{runScripts:'outside-only'})
  const w=dom.window
  try{
-  w.eval('const icons={};'+readFileSync('app.js','utf8')+`
+  w.eval('const icons={};'+clientSource+`
    const base=sample()
    base.tasks=base.tasks.slice(0,5)
-   base.tasks.forEach((task,i)=>{task.id='abcde'[i];task.status=i%2;task.open=true;task.due=day(i===1?6:i+1)})
+   base.tasks.forEach((task,i)=>{task.id='abcde'[i];task.status=i%2;task.open=true;task.due=day(i===1?6:i+1);task.subs=[{name:'Part',due:task.due,done:false}]})
    base.peerLinks=[['a','b'],['c','a'],['b','d']]
    loadWorkspace(wrapDashboard(base))
    window.snapshot=()=>JSON.stringify(workspace)
@@ -773,12 +803,13 @@ test('legacy pending and active tasks share a two-column lane with one header an
  const w=dom.window
  try{
   w.matchMedia=()=>({matches:true})
-  w.eval('const icons={};'+readFileSync('app.js','utf8')+`
+  w.eval('const icons={};'+clientSource+`
    const base=sample()
    base.tasks=base.tasks.slice(0,6)
    base.tasks.forEach((t,i)=>{t.id='abcdef'[i];t.status=i===5?2:i%2;t.due=day(5-i);t.subs=[]})
    base.statusWidths=[800,365,320]
    loadWorkspace(wrapDashboard(base))
+   window.toggleFifth=()=>{base.tasks[4].archived=!base.tasks[4].archived}
    window.before=JSON.stringify(base)
    window.snapshot=()=>JSON.stringify(data)
    window.mount=mode=>{scope=mode;app.innerHTML=board(results())+list(results())}
@@ -793,7 +824,7 @@ test('legacy pending and active tasks share a two-column lane with one header an
   assert.equal(items('.activeStack:first-child .card').map(e=>e.dataset.id).join(''),'eca')
   assert.equal(items('.activeStack:last-child .card').map(e=>e.dataset.id).join(''),'db')
   assert.equal(items('.activeCards .card').sort((a,b)=>a.style.order-b.style.order).map(e=>e.dataset.id).join(''),'edcba')
-  assert.equal(q('.lane:last-child .card').dataset.id,'f')
+  assert.equal(q('.lane[data-index="2"] .card').dataset.id,'f')
   assert.equal(q('.board').style.getPropertyValue('--columns'),'calc(2 * 365px + var(--lane-gap)) 320px')
   assert.equal(items('.lane:first-child .outeradd').length,1)
   assert.equal(q('.lane:first-child .outeradd').dataset.a,'new:1')
@@ -802,6 +833,14 @@ test('legacy pending and active tasks share a two-column lane with one header an
   assert.ok(q('#pop [data-a="move:a:1"]').classList.contains('chosen'))
   assert.ok(!w.document.body.innerHTML.includes('待办'))
   assert.equal(w.snapshot(),w.before)
+  w.toggleFifth()
+  w.mount('all')
+  assert.equal(items('.activeStack').length,0)
+  assert.equal(items('.lane:first-child > .card').length,4)
+  assert.equal(q('.board').style.getPropertyValue('--columns'),'365px 320px')
+  w.toggleFifth()
+  w.mount('all')
+  assert.equal(items('.activeStack').length,2)
   w.mount('today')
   assert.equal(items('.lane').length,4)
   assert.equal(items('.activeCards').length,0)
@@ -858,8 +897,14 @@ test('sharing requires an explicit scoped grant, sends only visible task fields,
  assert.equal(sent.at(-1).token,new URL(second.url).hash.slice(1))
 })
 
-test('mobile and desktop share controls create, copy and stop only the selected board link',async()=>{
+test('mobile and desktop sidebar search, sorting and selected board share controls',async()=>{
  const html=await (await call('me',undefined,undefined,'/')).text()
+ const fixture=JSON.parse(value)
+ const task=(id,title,subs=[])=>({id,title,subs,status:1,notes:'',due:''})
+ fixture.dashboards[0].content.tasks=[
+  task('clip','ABC Clip'),task('other','Other'),task('video','ABC Video',[{taskId:'clip',name:'ABC Clip',nested:true}]),
+  task('root','Production',[{taskId:'video',name:'ABC Video'}]),task('art','ABC Artwork')
+ ]
  for(const desktop of [false,true]){
   const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.test/'})
   const w=dom.window
@@ -875,7 +920,7 @@ test('mobile and desktop share controls create, copy and stop only the selected 
    w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
    w.HTMLDialogElement.prototype.close=function(){this.open=false}
    w.fetch=async (path,opts)=>{
-    if(path==='/api/workspace')return new Response(value,{headers:{'X-Workspace-Version':'test'}})
+    if(path==='/api/workspace')return new Response(JSON.stringify(fixture),{headers:{'X-Workspace-Version':'test'}})
     const body=JSON.parse(opts.body)
     requests.push(body.action+':'+body.id)
     return Response.json(body.action==='start'?{url}:{})
@@ -883,6 +928,22 @@ test('mobile and desktop share controls create, copy and stop only the selected 
    w.eval(w.document.querySelector('script').textContent)
    await tick()
    const q=s=>w.document.querySelector(s)
+   assert.equal(q('.brand .grow').textContent,'TASKMAN')
+   assert.ok(q('.brand > svg[shape-rendering="crispEdges"]'))
+   assert.equal(q('.search').textContent,'搜索任务')
+   assert.ok(q('[data-a="scope:today"]').textContent.includes('截止日期'))
+   q('[data-a="sort"]').click()
+   assert.deepEqual([...w.document.querySelectorAll('#pop .menu button')].map(b=>b.textContent),['紧急优先','手动排序','优先级'])
+   assert.ok(q('#pop [data-a="setsort:urgent"].chosen'))
+   q('#pop [data-a="setsort:urgent"]').click()
+   w.document.body.dispatchEvent(new w.KeyboardEvent('keydown',{key:'k',bubbles:true,ctrlKey:desktop,metaKey:!desktop}))
+   const input=q('#dialog [name=query]')
+   const matches=()=>[...w.document.querySelectorAll('#matches button')].map(b=>b.dataset.a)
+   assert.deepEqual(matches(),['edit:other','edit:root','edit:art','edit:clip','edit:video'])
+   input.value='abc'
+   input.dispatchEvent(new w.Event('input'))
+   assert.deepEqual(matches(),['edit:root','edit:art','edit:clip','edit:video'])
+   q('#dialog [data-a="close"]').click()
    q('.heading .shareButton').click();await tick()
    assert.deepEqual(requests,['get:main'])
    q('#sharePanel .primary').click();await tick()
@@ -893,4 +954,634 @@ test('mobile and desktop share controls create, copy and stop only the selected 
    assert.deepEqual(requests,['get:main','start:main','stop:main'])
   }finally{w.close()}
  }
+})
+
+test('automatic deadlines unlock on last completion or removal and restore manual edits after reopening',async()=>{
+ const html=await (await call('me',undefined,undefined,'/')).text()
+ const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.test/'})
+ const w=dom.window
+ try{
+  w.structuredClone=structuredClone
+  w.matchMedia=()=>({matches:false})
+  w.confirm=()=>true
+  w.HTMLElement.prototype.scrollIntoView=()=>{}
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  w.HTMLDialogElement.prototype.close=function(){this.open=false}
+  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+   var save=()=>{},syncLabel=()=>''
+   const content=sample(), root=content.tasks[0]
+   root.id='gold';root.open=true;root.due='2027-01-05';root.dueTime='13:05'
+   root.subs=[
+    {name:'Clip',due:'2027-01-08',dueTime:'15:00',done:false},
+    {name:'Main',due:'2027-01-08',dueTime:'09:30',done:false},
+    {name:'Social',due:'2027-01-11',done:false},
+    {name:'ID',due:'2027-01-15',done:false}]
+   content.tasks=[root]
+   loadWorkspace(wrapDashboard(content))
+   window.currentDue=()=>get('gold').due+' '+get('gold').dueTime
+   window.draftDue=()=>draft.due+' '+draft.dueTime
+   render()
+  `)
+  const q=s=>w.document.querySelector(s),click=s=>q(s).click()
+  const toggle=i=>click('[data-a="check:gold:'+i+'"]')
+  const field=()=>q('.taskProperties .dateButton')
+  const open=()=>click('.card .title')
+  assert.equal(w.currentDue(),'2027-01-08 09:30')
+  toggle(1)
+  assert.equal(w.currentDue(),'2027-01-08 15:00')
+  toggle(0)
+  assert.equal(w.currentDue(),'2027-01-11 ')
+  toggle(1)
+  assert.equal(w.currentDue(),'2027-01-08 09:30')
+  open()
+  assert.equal(field().disabled,true)
+  assert.equal(field().textContent,'2027/01/08')
+  const tickRow=i=>w.document.querySelectorAll('#lines input[type=checkbox]')[i].click()
+  tickRow(1);assert.equal(field().textContent,'2027/01/11')
+  tickRow(2);assert.equal(field().textContent,'2027/01/15')
+  tickRow(3)
+  assert.equal(field().disabled,false)
+  assert.equal(field().textContent,'2027/01/05')
+  assert.equal(w.draftDue(),'2027-01-05 13:05')
+  assert.equal(q('.taskProperties small'),null)
+  field().click()
+  click('[data-today]')
+  q('.datePicker [aria-label="小时"]').value='16'
+  q('.datePicker [aria-label="分钟"]').value='24'
+  click('[data-apply]')
+  const manual=w.draftDue()
+  assert.ok(manual.endsWith(' 16:24'))
+  tickRow(1)
+  assert.equal(field().disabled,true)
+  assert.equal(w.draftDue(),'2027-01-08 09:30')
+  tickRow(1)
+  assert.equal(w.draftDue(),manual)
+  click('#dialog [data-a="close"]')
+  assert.equal(w.currentDue(),'2027-01-08 09:30')
+  open()
+  for(let n=0;n<4;n++)click('#lines [data-a="removeLine"]')
+  assert.equal(field().disabled,false)
+  assert.equal(w.draftDue(),'2027-01-05 13:05')
+  field().click()
+  click('[data-day="2027-01-04"]')
+  click('[data-apply]')
+  assert.equal(field().textContent,'2027/01/04')
+  click('#dialog [data-a="newLine"]')
+  assert.equal(field().disabled,true)
+  assert.equal(field().textContent,'暂无截止日期')
+  assert.equal(q('#lines .dateButton').textContent,'Pending')
+  assert.equal(q('#lines .dateButton svg'),null)
+  click('#lines .dateButton')
+  click('[data-today]')
+  click('[data-apply]')
+  assert.equal(field().textContent,q('#lines .dateButton').textContent)
+  q('#lines input[type=text]').value='New'
+  q('#lines input[type=text]').dispatchEvent(new w.Event('input',{bubbles:true}))
+  const newDue=w.draftDue()
+  q('#dialog form').requestSubmit()
+  assert.equal(w.currentDue(),newDue)
+  toggle(0)
+  assert.equal(w.currentDue(),'2027-01-04 13:05')
+  open()
+  assert.equal(field().disabled,false)
+  field().click()
+  click('[data-today]')
+  q('.datePicker [aria-label="小时"]').value='16'
+  q('.datePicker [aria-label="分钟"]').value='24'
+  click('[data-apply]')
+  q('#dialog form').requestSubmit()
+  assert.equal(w.currentDue(),manual)
+  toggle(0)
+  assert.equal(w.currentDue(),newDue)
+  toggle(0)
+  assert.equal(w.currentDue(),manual)
+  open()
+  field().click()
+  click('[data-clear]')
+  q('#dialog form').requestSubmit()
+  assert.equal(w.currentDue(),' ')
+  toggle(0);toggle(0)
+  assert.equal(w.currentDue(),' ')
+
+  // The second-level dialog and its date button in the parent share the lock.
+  toggle(0)
+  click('[data-a="sub:gold:0"]')
+  click('#dialog [data-a="newLine"]')
+  const input=q('#lines input[type=text]')
+  input.value='Edit'
+  input.dispatchEvent(new w.Event('input',{bubbles:true}))
+  assert.equal(field().disabled,true)
+  q('#dialog form').requestSubmit()
+  open()
+  assert.equal(q('#lines .dateButton').textContent,'Pending')
+  assert.equal(q('#lines .dateButton').disabled,true)
+  assert.equal(q('#lines .dateButton svg'),null)
+  click('#lines .detailLink')
+  tickRow(0)
+  assert.equal(field().disabled,false)
+  field().click()
+  click('[data-today]')
+  click('[data-apply]')
+  const nestedDate=w.draftDue()
+  q('#dialog form').requestSubmit()
+  assert.equal(w.currentDue(),nestedDate)
+  open()
+  assert.equal(field().disabled,true)
+  assert.equal(q('#lines .dateButton').disabled,false)
+  click('#lines .dateButton')
+  q('.datePicker [aria-label="小时"]').value='16'
+  q('.datePicker [aria-label="分钟"]').value='24'
+  click('[data-apply]')
+  assert.equal(w.draftDue(),manual)
+  q('#dialog form').requestSubmit()
+  assert.equal(w.currentDue(),manual)
+ }finally{await tick();w.close()}
+})
+
+test('nested deadlines propagate the restored date through linked rows',()=>{
+ const tasks=[
+  {id:'a',due:'2026-09-01',subs:[{taskId:'b',due:'2026-10-01',done:false},{due:'2027-01-11',done:false}]},
+  {id:'c',due:'2027-01-08',dueTime:'10:02',subs:[]},
+  {id:'b',due:'2026-10-01',subs:[{taskId:'c',done:false},{due:'2027-01-08',done:false}]}]
+ const env={tasks}
+ runInNewContext(readFileSync('deadlines.js','utf8')+';globalThis.derive=()=>deriveDeadlines(tasks)',env)
+ const [root,leaf,parent]=tasks
+ env.derive()
+ assert.equal(root.due,'2027-01-08')
+ assert.equal(root.dueTime,'10:02')
+ assert.equal(root.subs[0].dueTime,'10:02')
+ parent.subs[0].done=true
+ env.derive()
+ assert.equal(root.dueTime,'')
+ assert.equal(root.due,'2027-01-08')
+ parent.subs[1].done=true
+ env.derive()
+ assert.equal(parent.due,'2026-10-01')
+ assert.equal(root.due,'2026-10-01')
+ parent.due='2027-01-10'
+ parent.dueTime='08:29'
+ env.derive()
+ assert.equal(root.due,'2027-01-10')
+ assert.equal(root.dueTime,'08:29')
+ leaf.due='2027-01-03'
+ parent.subs[0].done=false
+ env.derive()
+ assert.equal(root.due,'2027-01-03')
+ root.subs[0].done=true
+ env.derive()
+ assert.equal(root.due,'2027-01-11')
+})
+
+test('legacy dates in existing shared boards refresh without altering the stored workspace on read',async t=>{
+ const env={BUCKET:memory(),SHARE_WRITER:'test-only',SHARE_READER_ORIGIN:'https://reader.example.test'}
+ const path='workspaces/old.json'
+ const original=JSON.parse(value)
+ const task={title:'Parent',id:'abc',due:'2027-01-05',status:1,subs:[{name:'Next',due:'2027-01-08',done:false}]}
+ original.dashboards[0].content.tasks.push(task)
+ const raw=JSON.stringify(original),first={onlyIf:{etagDoesNotMatch:'*'}}
+ await env.BUCKET.put(path,raw,first)
+ await env.BUCKET.put('sharing/'+path,JSON.stringify({serial:1,links:[{id:'main',token:'test'}]}),first)
+ let sent
+ t.mock.method(globalThis,'fetch',async (_,opts)=>{
+  sent=JSON.parse(opts.body).board
+  return new Response('saved')
+ })
+ const jobs=[]
+ const res=await worker.fetch(new Request('https://example.test/api/workspace',{headers:{'oai-authenticated-user-id':'old'}}),env,{waitUntil:promise=>jobs.push(promise)})
+ const data=await res.json()
+ await Promise.all(jobs)
+ assert.equal(data.dashboards[0].content.tasks[0].due,'2027-01-08')
+ assert.equal(sent.tasks[0].due,'2027-01-08')
+ assert.equal(sent.tasks[0].manualDeadline,undefined)
+ assert.equal((await env.BUCKET.get(path)).body,raw)
+})
+
+test('parent creation date survives storage and legacy blank fields restore only when appropriate',async()=>{
+ const work=JSON.parse(value)
+ const row={name:'Child',due:'2027-01-15',dueTime:'09:00',done:false}
+ const task={id:'parent',title:'Parent',due:'2027-01-31',dueTime:'17:30',subs:[row]}
+ const legacy={due:'2027-01-31',dueTime:'17:30',unlocked:true}
+ const complete={due:'',subs:[{...row,done:true}]}
+ work.dashboards[0].content.tasks.push(task,
+  {...complete,id:'blank',manualDeadline:legacy},
+  {...complete,id:'cleared',manualDeadline:{...legacy,due:'',dueTime:'',afterCompletion:true}},
+  {...complete,id:'unset'})
+ let version='empty'
+ async function roundtrip(data){
+  const res=await call('restore-parent',JSON.stringify(data),version)
+  assert.equal(res.status,200)
+  version=(await res.json()).version
+  return (await call('restore-parent')).json()
+ }
+ const stored=await roundtrip(work)
+ const [parent,blank,cleared,unset]=stored.dashboards[0].content.tasks
+ assert.equal(parent.due,'2027-01-15')
+ assert.equal(blank.due,'2027-01-31')
+ assert.equal(blank.dueTime,'17:30')
+ assert.equal(cleared.due,'')
+ assert.equal(unset.due,'')
+ parent.subs[0].done=true
+ const restored=(await roundtrip(stored)).dashboards[0].content.tasks[0]
+ assert.equal(restored.due,'2027-01-31')
+ assert.equal(restored.dueTime,'17:30')
+ assert.equal(restored.manualDeadline.unlocked,true)
+})
+
+test('parent deletion offers keep or cascade, protects linked records and supports undo and nested drafts',async()=>{
+ const html=await (await call('me',undefined,undefined,'/')).text()
+ const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.test/'})
+ const w=dom.window
+ try{
+  w.structuredClone=structuredClone
+  w.matchMedia=()=>({matches:false})
+  w.confirm=()=>true
+  w.HTMLElement.prototype.scrollIntoView=()=>{}
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'))}
+  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+   var save=()=>{},syncLabel=()=>''
+   const content=sample()
+   const task=(id,subs=[])=>({...content.tasks[0],id,title:id,subs,status:1,open:true,notes:id+' note',due:''})
+   const plain={name:'Plain',due:'2027-01-15',dueTime:'13:10',done:true}
+   const grand=task('grand')
+   const child=task('child',[{...taskRow(grand),nested:true},plain])
+   const linked=task('linked'),peer=task('peer')
+   const root=task('root',[{...taskRow(child),nested:true},plain,taskRow(linked)])
+   content.tasks=[root,child,grand,linked,peer]
+   content.peerLinks=[['root','peer'],['child','linked']]
+   loadWorkspace(wrapDashboard(content))
+   window.doc=()=>JSON.stringify(data)
+   render()
+  `)
+  const q=s=>w.document.querySelector(s),click=s=>q(s).click()
+  const original=w.doc(),state=()=>JSON.parse(w.doc())
+  const start=()=>{click('[data-a="more:root"]');click('[data-a="delete:root"]')}
+  const undo=()=>{click('#msg [data-a="undo"]');assert.equal(w.doc(),original)}
+  start()
+  assert.equal(q('.deleteChoices :checked').value,'delete')
+  assert.equal(q('#dialog footer .primary').textContent,'一同删除')
+  assert.match(q('#dialog').textContent,/关联进来的已有任务会保留/)
+  click('#dialog footer .soft')
+  assert.equal(w.doc(),original)
+  start()
+  click('.deleteChoices input[value="keep"]')
+  assert.equal(q('#dialog footer .primary').textContent,'仅删除母任务')
+  click('#dialog footer .primary')
+  const kept=state()
+  assert.equal(kept.tasks.length,5)
+  assert.equal(kept.tasks.find(t=>t.id==='child').subs[0].taskId,'grand')
+  assert.equal(kept.tasks.find(t=>t.id==='grand').notes,'grand note')
+  const item=kept.tasks.find(t=>t.title==='Plain')
+  assert.equal(item.status,2)
+  assert.equal(item.due,'2027-01-15')
+  assert.equal(item.dueTime,'13:10')
+  assert.ok(q('.card[data-id="child"]'))
+  assert.ok(q('.card[data-id="linked"]'))
+  assert.equal(q('.card[data-id="grand"]'),null)
+  assert.deepEqual(kept.peerLinks,[['child','linked']])
+  undo()
+  start()
+  assert.equal(q('.deleteChoices :checked').value,'delete')
+  assert.equal(q('#dialog footer .primary').textContent,'一同删除')
+  click('#dialog footer .primary')
+  assert.deepEqual(state().tasks.map(t=>t.id),['linked','peer'])
+  assert.deepEqual(state().peerLinks,[])
+  undo()
+  for(const mode of ['cancel','keep','delete']){
+   click('.card[data-id="root"] .title')
+   const remove=()=>click('#lines [data-a="removeLine"]')
+   remove()
+   click('dialog:not(#dialog) footer .soft')
+   assert.equal(q('#dialog').open,true)
+   assert.equal(w.document.querySelectorAll('#lines .sub').length,3)
+   remove()
+   assert.equal(q('.deleteChoices :checked').value,'delete')
+   if(mode==='keep')click('.deleteChoices input[value="keep"]')
+   click('dialog:not(#dialog) footer .primary')
+   assert.equal(w.doc(),original)
+   if(mode==='cancel'){
+    click('#dialog footer .soft')
+    assert.equal(w.doc(),original)
+    continue
+   }
+   click('#dialog footer .primary')
+   assert.equal(state().tasks.some(t=>t.id==='child'),false)
+   assert.equal(state().tasks.some(t=>t.id==='grand'),mode==='keep')
+   assert.equal(state().tasks.some(t=>t.title==='Plain'),mode==='keep')
+   undo()
+  }
+  click('[data-a="more:peer"]');click('[data-a="delete:peer"]')
+  assert.equal(q('.deleteChoices'),null)
+  click('#dialog footer .primary')
+  assert.equal(state().tasks.some(t=>t.id==='peer'),false)
+  undo()
+ }finally{await tick();w.close()}
+})
+
+test('custom groups support task creation, moves, rename and removal within one dashboard',async()=>{
+ const html=await (await call('me',undefined,undefined,'/')).text()
+ const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.test/'})
+ const w=dom.window
+ try{
+  w.structuredClone=structuredClone
+  w.matchMedia=()=>({matches:true})
+  w.scrollTo=()=>{}
+  w.HTMLElement.prototype.scrollIntoView=()=>{}
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  w.HTMLDialogElement.prototype.close=function(){this.open=false}
+  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+   var save=()=>{},syncLabel=()=>''
+   const content=sample()
+   content.tasks=[{...content.tasks[0],id:'old',status:2,subs:[]}]
+   loadWorkspace(wrapDashboard(content))
+   workspace.dashboards.push({id:'second',name:'Other',content:sample()})
+   window.reload=()=>{loadWorkspace(JSON.parse(JSON.stringify(workspace)));render()}
+   render()
+  `)
+  const q=s=>w.document.querySelector(s),click=a=>q('[data-a="'+a+'"]').click()
+  const submit=()=>q('#dialog form').requestSubmit()
+  const name=n=>{q('#dialog [name=name]').value=n;submit()}
+  const count=i=>q('.lane[data-index="'+i+'"] .badge').textContent
+  const order=()=>[...w.document.querySelectorAll('.lane')].map(l=>+l.dataset.index)
+  const shift=(id,key)=>q('.lane[data-index="'+id+'"] .laneGrip').dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true}))
+  click('newGroup');name('进行中')
+  assert.ok(q('#error').textContent)
+  name('Review')
+  click('new:3')
+  q('#dialog [name=title]').value='Draft'
+  submit()
+  assert.equal(count(3),'1')
+  click('more:old');click('move:old:3')
+  assert.equal(count(3),'2')
+  assert.equal(count(2),'0')
+  click('lane:3');click('renameGroup:3');name('Review & <test>')
+  shift(3,'ArrowLeft')
+  shift(1,'ArrowRight')
+  assert.deepEqual(order(),[3,1,2])
+  w.reload()
+  assert.deepEqual(order(),[3,1,2])
+  assert.equal(q('.lane[data-index="3"] b').textContent,'Review & <test>')
+  assert.equal(count(3),'2')
+  click('scope:today')
+  assert.equal(q('.addGroup'),null)
+  assert.equal(w.document.querySelectorAll('.lane').length,4)
+  assert.deepEqual(order(),[0,1,2,3])
+  shift(3,'ArrowLeft')
+  w.reload()
+  assert.deepEqual(order(),[0,1,3,2])
+  click('switch:second')
+  assert.deepEqual(order(),[1,2])
+  assert.equal(w.document.querySelectorAll('.lane').length,2)
+  click('switch:main')
+  assert.deepEqual(order(),[3,1,2])
+  click('lane:3');click('deleteGroup:3');submit()
+  assert.equal(count(1),'2')
+  assert.equal(q('.lane[data-index="3"]'),null)
+  assert.deepEqual(order(),[1,2])
+  click('undo')
+  assert.deepEqual(order(),[3,1,2])
+  assert.equal(count(3),'2')
+ }finally{w.close()}
+})
+
+test('drop onto another dashboard is atomic, remaps nested tasks, confirms external links and supports undo',async()=>{
+ const html=await (await call('me',undefined,undefined,'/')).text()
+ const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.test/'})
+ const w=dom.window
+ try{
+  w.structuredClone=structuredClone
+  w.matchMedia=()=>({matches:true})
+  w.scrollTo=()=>{}
+  w.HTMLElement.prototype.scrollIntoView=()=>{}
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  w.HTMLDialogElement.prototype.close=function(){this.open=false}
+  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+   var save=()=>{},syncLabel=()=>''
+   const sourceBoard=sample()
+   const task=(id,extra={})=>({...sourceBoard.tasks[0],id,title:id,subs:[],due:'',...extra})
+   const leaf=task('leaf',{due:'2027-01-05',dueTime:'12:15',notes:'原始备注',project:'p1'})
+   const a=task('a',{subs:[taskRow(leaf)]}),b=task('b',{status:2})
+   const root=task('root',{groupId:'old',subs:[{...taskRow(a),nested:true},taskRow(b)]})
+   sourceBoard.tasks=[root,a,b,leaf,task('other'),task('done',{status:2})]
+   sourceBoard.groups=[{id:'old',name:'Review'}]
+   sourceBoard.peerLinks=[['a','b'],['root','other']]
+   const value=wrapDashboard(sourceBoard)
+   value.dashboards.push({id:'dest',name:'Personal',content:{
+    tasks:[task('a')],projects:[sourceBoard.projects[0]],groups:[{id:'new',name:'review'}]
+   }})
+   loadWorkspace(value)
+   window.snapshot=()=>JSON.stringify(workspace)
+   render()
+  `)
+  const q=s=>w.document.querySelector(s),click=a=>q('[data-a="'+a+'"]').click()
+  const start=w.snapshot(),drop=(id,board)=>{
+   const card=q('.card[data-id="'+id+'"]'),row=q('[data-board="'+board+'"] .nav')
+   const dataTransfer={setData(){}}
+   for(const [type,target] of [['dragstart',card],['dragover',row],['drop',row],['dragend',card]]){
+    target.dispatchEvent(Object.assign(new w.Event(type,{bubbles:true,cancelable:true}),{dataTransfer,clientX:100,clientY:250}))
+    if(type==='dragover')assert.equal(!!q('.dropBoard'),board!=='main')
+   }
+   assert.equal(q('.dragging,.dropBoard,.dragBoards'),null)
+  }
+  drop('root','main')
+  assert.equal(w.snapshot(),start)
+  drop('root','dest')
+  assert.match(q('dialog').textContent,/解除.*1 组/)
+  click('close')
+  assert.equal(w.snapshot(),start)
+  drop('root','dest')
+  q('dialog form').requestSubmit()
+  const [src,dest]=JSON.parse(w.snapshot()).dashboards.map(d=>d.content)
+  assert.deepEqual(src.tasks.map(t=>t.id),['other','done'])
+  assert.deepEqual(src.peerLinks,[])
+  const [root,a,b,leaf,existing]=dest.tasks
+  assert.equal(root.groupId,'new')
+  assert.equal(root.dueTime,'12:15')
+  assert.equal(existing.id,'a')
+  assert.notEqual(a.id,existing.id)
+  assert.equal(root.subs[0].taskId,a.id)
+  assert.equal(root.subs[1].done,true)
+  assert.equal(a.subs[0].taskId,leaf.id)
+  assert.equal(leaf.notes,'原始备注')
+  assert.equal(leaf.project,dest.projects[1].id)
+  assert.deepEqual(dest.peerLinks,[[a.id,b.id]])
+  click('undo')
+  assert.equal(w.snapshot(),start)
+  click('more:done');click('moveTask:done');click('moveTo:done:dest')
+  assert.equal(JSON.parse(w.snapshot()).dashboards[1].content.tasks[0].status,2)
+ }finally{w.close()}
+})
+
+test('archive groups support an empty mobile board and keep original task state on restore',async()=>{
+ const html=await (await call('me',undefined,undefined,'/')).text()
+ const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.test/'})
+ const w=dom.window
+ try{
+  w.innerWidth=390
+  w.matchMedia=()=>({matches:false})
+  w.scrollTo=()=>{}
+  w.HTMLElement.prototype.scrollIntoView=()=>{}
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  w.HTMLDialogElement.prototype.close=function(){this.open=false}
+  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+   var save=()=>{},syncLabel=()=>''
+   loadWorkspace(wrapDashboard(sample()))
+   data.groups=[{id:'original',name:'Review'}]
+   data.tasks=[{...data.tasks[0],id:'open',groupId:'original'},{...data.tasks.at(-1),id:'done'}]
+   window.fillArchive=()=>{data.tasks.forEach(t=>t.archived=true);render()}
+   window.reload=()=>{loadWorkspace(JSON.parse(JSON.stringify(workspace)));render()}
+   render()
+  `)
+  const q=s=>w.document.querySelector(s),click=a=>q('[data-a="'+a+'"]').click()
+  const names=()=>[...w.document.querySelectorAll('.laneGrip')].map(el=>el.textContent)
+  const name=n=>{q('#dialog [name=name]').value=n;q('#dialog form').requestSubmit()}
+  click('scope:archive')
+  assert.deepEqual(names(),['已完成'])
+  assert.equal(q('.outeradd'),null)
+  assert.equal(q('.heading [data-a=newGroup]'),null)
+  assert.ok(q('.archiveBoard > .lane + .addGroup:last-child'))
+  click('newGroup');name('2026')
+  click('lane:3');click('renameGroup:3');name('Q4')
+  w.fillArchive()
+  assert.deepEqual(names(),['已完成','未分组','Q4'])
+  for(const id of ['open','done']){
+   click('more:'+id)
+   assert.equal(q('[data-a="move:'+id+':1"]'),null)
+   click('move:'+id+':3')
+  }
+  w.reload()
+  assert.deepEqual(names(),['已完成','Q4'])
+  assert.equal(q('.lane[data-index="3"] .badge').textContent,'2')
+  click('lane:3');click('deleteGroup:3');q('#dialog form').requestSubmit()
+  assert.ok(q('.lane[data-index="2"] [data-id="done"]'))
+  assert.ok(q('.lane[data-index="0"] [data-id="open"]'))
+  click('undo')
+  for(const id of ['open','done']){click('more:'+id);click('archive:'+id)}
+  click('scope:all')
+  assert.deepEqual(names(),['进行中','已完成','Review'])
+  assert.ok(q('.lane[data-index="3"] [data-id="open"]'))
+  assert.ok(q('.lane[data-index="2"] [data-id="done"]'))
+ }finally{w.close()}
+})
+
+test('document schedules recognize matrix, vertical and text layouts without executing cells',()=>{
+ const parse=runInNewContext(readFileSync('schedule.js','utf8')+'\nextractSchedule')
+ const read=rows=>parse([{name:'Sheet1',rows}],'Campaign','2027-01-01')
+ const matrix=read([['','2027-12-28','2027-01-01'],['00:00','','Launch'],['12:00','Teaser','']])
+ assert.equal(matrix.cards.length,1)
+ assert.equal(matrix.cards[0].subs[0].due,'2026-12-28')
+ assert.match(matrix.cards[0].subs[0].warning,/2027-12-28/)
+ assert.equal(matrix.cards[0].subs[1].dueTime,'00:00')
+ const vertical=read([['任务','子任务','截止日期','时间','负责人'],['Campaign','Shoot','2027/1/3','14:30','Ted'],['','Edit','2027/1/4','',''],['Materials','Post','','','']])
+ assert.equal(vertical.cards.length,2)
+ assert.equal(vertical.cards[0].subs.length,2)
+ assert.equal(vertical.cards[0].subs[0].notes,'负责人 · Ted')
+ assert.equal(vertical.cards[0].subs[0].dueTime,'14:30')
+ assert.equal(vertical.cards[1].subs[0].due,'')
+ const text=read([['年度排期'],['2027年1月3日 12:30 首发'],['2027/01/04 2:15 PM 复盘']])
+ assert.equal(text.cards[0].title,'年度排期')
+ assert.equal(text.cards[0].subs.length,2)
+ assert.equal(text.cards[0].subs[1].dueTime,'14:15')
+ assert.throws(()=>read([]),/没有识别到任务/)
+})
+test('document preview imports only confirmed edits into the selected dashboard with working child links and undo',async()=>{
+ const html=await (await call('me',undefined,undefined,'/')).text()
+ const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.test/'})
+ const w=dom.window
+ try{
+  w.matchMedia=()=>({matches:true})
+  w.HTMLElement.prototype.scrollIntoView=()=>{}
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  w.HTMLDialogElement.prototype.close=function(){this.open=false}
+  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+   var save=()=>{},syncLabel=()=>''
+   loadWorkspace(wrapDashboard({...sample(),tasks:[]}))
+   workspace.dashboards.push({id:'personal',name:'Personal',content:{...sample(),tasks:[]}})
+   window.snapshot=()=>JSON.stringify(workspace)
+   window.preview=()=>documentImport({name:'Timeline.txt',text:async()=>'发布计划\\n2027-01-03 12:30 发布\\n2027-01-05 复盘'})
+   render()
+  `)
+  const q=s=>w.document.querySelector(s)
+  assert.ok(q('.heading [data-a=parseDoc]'))
+  assert.ok(q('.lane [data-a="new:1"]'))
+  const before=w.snapshot()
+  w.preview()
+  await new Promise(r=>setTimeout(r,5))
+  assert.equal(w.snapshot(),before)
+  const board=q('[name=boardId]')
+  board.value='personal'
+  board.dispatchEvent(new w.Event('change'))
+  q('.docChild .docTitle').value='<img src=x>'
+  q('.docChild [type=time]').value='11:15'
+  q('dialog form').requestSubmit()
+  const [origin,dest]=JSON.parse(w.snapshot()).dashboards
+  assert.equal(origin.content.tasks.length,0)
+  const [parent,child]=dest.content.tasks
+  assert.equal(parent.status,1)
+  assert.equal(parent.subs.length,2)
+  assert.equal(parent.subs[0].taskId,child.id)
+  assert.equal(parent.dueTime,'11:15')
+  assert.equal(q('.subname').textContent,'<img src=x>')
+  assert.equal(q('.subname img'),null)
+  q('[data-a=undo]').click()
+  assert.equal(w.snapshot(),before)
+ }finally{w.close()}
+})
+
+test('sidebar category editing, reassignment of archived and nested tasks, last category and undo',async()=>{
+ const html=await (await call('me',undefined,undefined,'/')).text()
+ const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://example.test/'})
+ const w=dom.window
+ try{
+  w.matchMedia=()=>({matches:true})
+  w.scrollTo=()=>{}
+  w.HTMLElement.prototype.scrollIntoView=()=>{}
+  w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  w.HTMLDialogElement.prototype.close=function(){this.open=false}
+  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+   var save=()=>{},syncLabel=()=>''
+   loadWorkspace(wrapDashboard(sample()))
+   workspace.dashboards.push({id:'second',name:'Personal',content:sample()})
+   data.projects=data.projects.slice(0,2)
+   data.tasks=data.tasks.slice(0,2)
+   data.tasks[0].archived=true
+   data.tasks[0].subs=[{...taskRow(data.tasks[1]),nested:true}]
+   loadWorkspace(workspace)
+   window.snapshot=()=>JSON.stringify(workspace)
+   render()
+  `)
+  const q=s=>w.document.querySelector(s),click=a=>q('[data-a="'+a+'"]').click()
+  const submit=()=>q('dialog form').requestSubmit()
+  const edit=id=>q('.projectRow [data-a="project:'+id+'"]').click()
+  const content=()=>JSON.parse(w.snapshot()).dashboards[0].content
+  edit('p0')
+  q('input[name=name]').value='户外广告'
+  submit()
+  assert.match(q('#error').textContent,/不重复/)
+  q('input[name=name]').value='Campaign'
+  q('.swatch[data-color="#f187af"]').click()
+  assert.equal(q('#projectColor').value,'#f187af')
+  q('#projectColor').value='#12ab34'
+  submit()
+  assert.equal(content().projects[0].color,'#12ab34')
+  assert.equal(q('.projectRow .clip').textContent,'Campaign')
+  click('scope:p0')
+  const before=w.snapshot()
+  edit('p0');click('deleteProject:p0');click('close')
+  assert.equal(w.snapshot(),before)
+  edit('p0');click('deleteProject:p0');submit()
+  const moved=content()
+  assert.equal(moved.projects.length,1)
+  assert.deepEqual(moved.tasks.map(t=>t.project),['p1','p1'])
+  assert.equal(moved.tasks[0].archived,true)
+  assert.equal(moved.tasks[0].subs[0].taskId,moved.tasks[1].id)
+  assert.equal(JSON.parse(w.snapshot()).dashboards[1].content.projects.length,4)
+  click('undo')
+  assert.equal(w.snapshot(),before)
+  edit('p1');click('deleteProject:p1');submit()
+  edit('p0');click('deleteProject:p0');submit()
+  const last=content()
+  assert.equal(last.projects[0].name,'未分类')
+  assert.ok(last.tasks.every(t=>t.project===last.projects[0].id))
+ }finally{w.close()}
 })

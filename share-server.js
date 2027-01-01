@@ -20,16 +20,15 @@ async function registry(bucket,path,edit){
 }
 function publicDashboard(board){
  const tasks=board.content.tasks
+ deriveDeadlines(tasks)
  const byId=new Map(tasks.map(t=>[t.id,t]))
  const children=new Set(tasks.flatMap(t=>t.subs.map(s=>s.taskId).filter(Boolean)))
  const seen=new Set()
- const stamp=t=>t.due?t.due+'T'+(t.dueTime||'24:00'):'~'
  function project(task,row,depth){
   if(depth>100||task?.archived||task&&seen.has(task))return null
   if(task)seen.add(task)
   const source=row||task
   const done=row?!!row.done:task.status===2
-  let earliest='~'
   const subs=[]
   for(const sub of task?.subs||[]){
    const linked=byId.get(sub.taskId)
@@ -37,15 +36,11 @@ function publicDashboard(board){
    const child=project(linked,sub,depth+1)
    if(!child)continue
    subs.push(child.item)
-   if(!child.item.done){
-    if(child.earliest<earliest)earliest=child.earliest
-    if(stamp(sub)<earliest)earliest=stamp(sub)
-   }
   }
   // Only fields needed by the read-only view leave the private Site.
   const item={key:task?.id||'',title:String(row?row.name:task.title),done,
    due:/^\d{4}-\d\d-\d\d$/.test(source.due)?source.due:'',subs}
-  return {item,earliest,sortKey:done||earliest==='~'?stamp(source):earliest}
+  return {item,sortKey:deadlineKey(source)}
  }
  const roots=tasks.filter(t=>!children.has(t.id)).map(t=>project(t,null,0)).filter(Boolean)
  roots.sort((a,b)=>a.sortKey<b.sortKey?-1:a.sortKey>b.sortKey?1:0)
