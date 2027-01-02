@@ -138,7 +138,7 @@ article{border-top:1px solid #383940;padding:18px 0}.identity{flex:1;min-width:0
 .tag{color:#bce879;background:#303925;border-radius:6px;padding:4px 8px;font-size:12px}.off{color:#ffbca5;background:#402f2c}.ops{margin-top:12px;gap:8px;flex-wrap:wrap}.ops a{padding:8px 11px;background:#2c2d33;color:#dedfe6;font-size:13px;border-radius:7px}.ops .warn{color:#ffb4a1}
 .note{line-height:1.75}code{display:block;background:#121315;color:#c2f76a;padding:14px;border-radius:10px;overflow-wrap:anywhere;user-select:all;margin:16px 0 24px}
 @media(max-width:500px){main{padding:24px 19px}.exit{right:14px;top:19px}input{font-size:16px}.ops a{flex:1;text-align:center;padding:10px 4px}main:has(.entry){margin-bottom:70px}}
-</style>
+.ops .warn,.warning{color:#ff9090}.ops .warn{background:#40292e}.destructive{color:#fff;background:#b63542;border-color:#b63542}.destructive:hover{background:#992937}.hint{color:#acafba;font-size:13px}.ops{display:grid;grid-template-columns:repeat(4,1fr);text-align:center}.ops:has(a:only-child),.ops:has(a:nth-child(2):last-child){grid-template-columns:repeat(2,1fr)}@media(max-width:420px){.ops{grid-template-columns:repeat(2,1fr)}} </style>
  <main class="${wide?'wide':''}"><b>TASKMAN</b><h1>${title}</h1>${body}${login?'<a href="/admin" class="entry"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3 4 6v6q0 6 8 10 8-4 8-10V6Z"/><path d="m8 12 3 3 5-6"/></svg>管理员页面</a>':''}</main></html>`,{status,headers:{'content-type':'text/html;charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"}})
 }
 const attempts=new Map()
@@ -299,7 +299,7 @@ const scope='tasks',resource=origin+'/mcp'
 const metadata={issuer:origin,authorization_endpoint:origin+'/authorize',token_endpoint:origin+'/token',registration_endpoint:origin+'/register',response_types_supported:['code'],grant_types_supported:['authorization_code','refresh_token'],code_challenge_methods_supported:['S256'],token_endpoint_auth_methods_supported:['none'],scopes_supported:[scope]}
 const adminCookie=(key,seconds)=>'__Host-tmadmin='+key+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age='+seconds
 const backAdmin='<a class="back" href="/admin">返回用户管理</a>'
-const adminOps={reset:'重置密码',disable:'停用账号',enable:'启用账号',revoke:'强制下线'}
+const adminOps={delete:'删除',reset:'重置密码',disable:'停用账号',enable:'启用账号',revoke:'强制下线'}
 function adminHome(user){
  const people=rows(`SELECT u.name,d.name IS NOT NULL AS off,
    (SELECT count(*) FROM dashboards WHERE owner=u.name) AS boards
@@ -311,30 +311,36 @@ function adminHome(user){
   return `<article><div class="person"><i>${esc(p.name[0].toUpperCase())}</i>
    <div class="identity"><strong>${esc(p.name)}</strong><small>${p.boards} 个看板</small></div>
    <span class="tag ${p.off?'off':''}">${label}</span></div>
-   ${self?'':`<div class="ops">${(p.off?['enable']:['reset','revoke','disable']).map(op=>`<a class="${op==='disable'?'warn':''}" href="/admin?op=${op}&amp;user=${encodeURIComponent(p.name)}">${adminOps[op]}</a>`).join('')}</div>`}</article>`
+   ${self?'':`<div class="ops">${(p.off?['enable','delete']:['reset','revoke','disable','delete']).map(op=>`<a class="${op==='delete'?'warn':''}" href="/admin?op=${op}&amp;user=${encodeURIComponent(p.name)}">${adminOps[op]}</a>`).join('')}</div>`}</article>`
  }
  const count=people.filter(p=>p.off).length
  return page('用户管理',`<form class="exit" action="/admin/logout" method="post"><button>退出后台</button></form>
  <div class="summary"><span>共 ${people.length} 人 · 已停用 ${count} 人</span><a class="primary" href="/admin?op=create">＋ 新建用户</a></div>
  ${people.map(item).join('')}<small class="note">后台登录有效期 15 分钟。停用用户会保留其数据，原有公开链接仍然有效。</small>`,{wide:true})
 }
-function adminForm(user,op,target){
+function adminForm(user,op,target,message='',name=''){
  if(op!=='create'&&(!Object.hasOwn(adminOps,op)||!target||target===user||!get('SELECT 1 FROM users WHERE name=?',target)))return err(403)
  const details={
-  reset:'生成新密码，原密码立即失效。所有设备和 MCP 都需要重新登录。',
+  delete:'将永久删除此账号及其拥有的 '+get('SELECT count(*) AS n FROM dashboards WHERE owner=?',target).n+' 个看板、全部任务和分享链接，移除协作权限并退出所有设备。其他用户拥有的看板不受影响。此操作无法撤销。',
+  reset:'设置新密码后，原密码立即失效。所有设备和 MCP 都需要重新登录。',
   revoke:'所有设备将退出登录，MCP 授权也会失效。用户可以用原密码重新登录。',
   disable:'立即退出所有设备，撤销 MCP 授权并禁止再次登录。保留看板和成员权限，公开链接仍可访问。',
   enable:'允许用户使用原密码重新登录，已撤销的会话不会恢复。'
  }
- const create=op==='create',title=create?'新建用户':adminOps[op]
+ const create=op==='create',title=create?'新建用户':op==='delete'?'删除账号':adminOps[op]
  // Bind the confirmation to this account and credential generation.
- const ticket=issue('operation',user,300,{op,target,salt:create?null:get('SELECT salt FROM users WHERE name=?',target).salt})
+ const ticket=issue('operation',user,300,{op,target,version:op==='delete'?bucket.head(workspaceKey(target))?.etag||'empty':null,salt:create?null:get('SELECT salt FROM users WHERE name=?',target).salt})
  return page(title,`<form method="post" action="/admin/apply">
  <input type="hidden" name="ticket" value="${ticket}">
- ${create?'<label>用户名<input name="name" maxlength="32" pattern="[A-Za-z0-9_\\-]{1,32}" autocomplete="off" autocapitalize="none" required></label><p>可用英文字母、数字、下划线和连字符。创建后会生成随机密码。</p>':`<strong>${esc(target)}</strong><p>${details[op]}</p>`}
- <button>确认${title}</button></form>${backAdmin}`)
+ ${message?`<p class="warning" role="alert">${esc(message)}</p>`:''}
+ ${create?`<label>用户名<input name="name" value="${esc(name)}" maxlength="32" pattern="[A-Za-z0-9_\\-]{1,32}" autocomplete="off" autocapitalize="none" required></label>`:`<strong>${esc(target)}</strong><p>${details[op]}</p>`}
+ ${create||op==='reset'?`<label>${create?'密码':'新密码'}<input type="password" name="password" minlength="12" maxlength="256" placeholder="至少 12 位" autocomplete="new-password" required></label>
+ <label>确认密码<input type="password" name="confirm" minlength="12" maxlength="256" placeholder="请再次输入密码" autocomplete="new-password" required></label>`:''}
+ ${op==='delete'?`<label>输入用户名 <b>${esc(target)}</b> 确认删除<input name="confirm" autocomplete="off" autocapitalize="none" spellcheck="false" required></label>`:''}
+ <button class="${op==='delete'?'destructive':''}">确认${title}</button></form>${backAdmin}`)
 }
-function applyAdmin(user,key,name){
+function applyAdmin(user,form){
+ const key=form.get('ticket'),name=form.get('name')?.trim()||''
  const ticket=grant(key,'operation')
  if(!ticket||ticket.owner!==user)return page('操作已过期','<p>请重新选择操作。</p>'+backAdmin)
  forget(key)
@@ -344,15 +350,33 @@ function applyAdmin(user,key,name){
  if(target===user||!Object.hasOwn(adminOps,op)&&op!=='create')return err(403)
  if(op==='create'){
   if(!/^[a-zA-Z0-9_-]{1,32}$/.test(target)||current)return page('无法创建用户','<p>用户名已存在或格式不正确。</p>'+backAdmin)
- }else if(!current||current.salt!==salt||disabled(target)!==(op==='enable')){
+ }else if(!current||current.salt!==salt||(op!=='delete'&&disabled(target)!==(op==='enable'))){
   return page('账号状态已变更',backAdmin)
  }
  if(op==='create'||op==='reset'){
-  const password=rand(),nextSalt=rand(),pw=scryptSync(password,nextSalt,64)
+  const password=form.get('password')||''
+  if([...password].length<12||password.length>256||!password.trim())return adminForm(user,op,target,'密码须为 12 至 256 位，不能全为空格。',target)
+  if(password!==form.get('confirm'))return adminForm(user,op,target,'两次输入的密码不一致，请重新输入。',target)
+  const nextSalt=rand(),pw=scryptSync(password,nextSalt,64)
   if(op==='create')run('INSERT INTO users VALUES(?,?,?)',target,nextSalt,pw)
   else run('UPDATE users SET salt=?,pw=? WHERE name=?',nextSalt,pw,target)
   run('DELETE FROM grants WHERE owner=?',target)
-  return page(op==='create'?'用户已创建':'密码已重置',`<strong>${esc(target)}</strong><p>密码仅显示一次，请私下发给用户，并提醒对方登录后修改。</p><code>${password}</code>${backAdmin}`)
+  return redirect('/admin')
+ }
+ if(op==='delete'){
+  if(form.get('confirm')!==target)return adminForm(user,op,target,'用户名不匹配，未删除账号。')
+  const path=workspaceKey(target)
+  if((bucket.head(path)?.etag||'empty')!==ticket.version)return page('看板已变化','<p>未删除账号，请重新核对。</p>'+backAdmin)
+  const registry=bucket.get('sharing/'+path)
+  // Revocation markers prevent delayed publications from restoring old public links.
+  if(registry)for(const {token} of JSON.parse(registry.body).links){
+   run('INSERT OR REPLACE INTO objects VALUES(?,?,?)','views/'+token+'.json',JSON.stringify({revoked:true}),rand())
+  }
+  run('DELETE FROM objects WHERE k IN (?,?)',path,'sharing/'+path)
+  run('DELETE FROM grants WHERE owner=?',target)
+  run('UPDATE dashboards SET revision=revision+1 WHERE ref IN (SELECT dashboard FROM dashboard_members WHERE member=?)',target)
+  run('DELETE FROM users WHERE name=?',target)
+  return redirect('/admin')
  }
  if(op==='disable')run('INSERT INTO disabled_users VALUES(?)',target)
  if(op==='enable')run('DELETE FROM disabled_users WHERE name=?',target)
@@ -382,7 +406,7 @@ async function adminRoute(req,url){
   return atomic(()=>{
    const user=grant(sid,'admin')?.owner
    if(!user||user!==siteAdmin())return err(403)
-   return applyAdmin(user,form.get('ticket'),form.get('name')?.trim()||'')
+   return applyAdmin(user,form)
   })
  }
  if(req.method!=='GET'||path!=='/admin')return err(405)

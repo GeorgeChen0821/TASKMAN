@@ -47,10 +47,15 @@ test('site admin is explicit, isolated and revocable',async t=>{
  await call('/api/workspace',401,auth)
  await call('/admin?op=disable&user=boss',403,auth)
  const form=async op=>(await call('/admin?op='+op+'&user=test',200,auth)).html.match(/name="ticket" value="([^"]+)"/)[1]
- const create={ticket:await form('create'),name:'test'}
+ await call('/admin?op=delete&user=boss',403,auth)
+ const pass=password=>({password,confirm:password})
+ const testUser={user:'test',password:'Example-Test-Manual-001'}
+ const create={ticket:await form('create'),name:'test',...pass(testUser.password)}
+ assert.match((await call('/admin/apply',200,auth,{...create,ticket:await form('create'),...pass('short')})).html,/12 至 256/)
+ assert.match((await call('/admin/apply',200,auth,{...create,ticket:await form('create'),confirm:'other'})).html,/不一致/)
  await call('/admin/apply',403,auth,create,'https://other.invalid')
- const created=await call('/admin/apply',200,auth,create)
- const testUser={user:'test',password:created.html.match(/<code>([^<]+)<\/code>/)[1]}
+ const created=await call('/admin/apply',303,auth,create)
+ assert.ok(!created.html.includes(testUser.password))
  assert.doesNotMatch((await call('/admin/apply',200,auth,create)).html,/<code>/)
  let session=(await call('/login',303,'',testUser)).cookie
  const operate=async(op,status=303)=>call('/admin/apply',status,auth,{ticket:await form(op)})
@@ -62,9 +67,30 @@ test('site admin is explicit, isolated and revocable',async t=>{
  await call('/login',200,'',testUser)
  await operate('enable')
  await call('/login',303,'',testUser)
- const reset=await operate('reset',200)
+ const fresh='Another-Manual-Test-002'
+ await call('/admin/apply',303,auth,{ticket:await form('reset'),...pass(fresh)})
  await call('/login',200,'',testUser)
- await call('/login',303,'',{user:'test',password:reset.html.match(/<code>([^<]+)<\/code>/)[1]})
+ const active=(await call('/login',303,'',{user:'test',password:fresh})).cookie
+ const api=(path,body,method='POST',cookie=active)=>fetch(base+path,{method,headers:{origin,cookie,'content-type':'application/json','x-workspace-version':'empty'},body:JSON.stringify(body)})
+ const board={id:'main',name:'test',content:{tasks:[],projects:[{id:'p0',name:'Test'}]}}
+ const doc={version:2,current:'main',dashboards:[board]}
+ const stale=await form('delete')
+ const {version}=await (await api('/api/workspace',doc,'PUT')).json()
+ const {url}=await (await api('/api/share',{action:'start',id:'main',version})).json()
+ const link=()=>fetch(base+'/view',{headers:{'X-View-Key':new URL(url).hash.slice(1)}})
+ assert.equal((await link()).status,200)
+ assert.match((await call('/admin/apply',200,auth,{ticket:stale,confirm:'test'})).html,/看板已变化/)
+ assert.match((await call('/admin/apply',200,auth,{ticket:await form('delete'),confirm:'wrong'})).html,/不匹配/)
+ await call('/api/workspace',200,active)
+ await operate('disable')
+ await call('/admin/apply',303,auth,{ticket:await form('delete'),confirm:'test'})
+ assert.equal((await link()).status,404)
+ await call('/api/workspace',401,active)
+ await call('/admin/apply',303,auth,{...create,ticket:await form('create')})
+ const rejoined=(await call('/login',303,'',testUser)).cookie
+ assert.equal((await call('/api/workspace',200,rejoined)).html,'null')
+ await call('/admin/apply',303,auth,{ticket:await form('delete'),confirm:'test'})
+ await call('/api/workspace',401,rejoined)
  await call('/admin/logout',303,auth,{})
  assert.doesNotMatch((await call('/admin',200,auth)).html,/新建用户/)
  const old=(await call('/admin/login',303,'',boss)).cookie
