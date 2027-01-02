@@ -635,7 +635,7 @@ dialog:has(.projectRemoval) .primary:hover{background:#a32130}
 .permissions .field{margin:0;min-width:0}
 .permissions select.field{width:85px;flex:none}
 .permissions .accessAdd{margin:18px 0}
-.accessAdd input.field{width:0}
+.permissions .accessAdd select.accountChoice{flex:1;min-width:0;width:0;text-overflow:ellipsis}
 .accessAdd .primary{padding:10px 15px}
 .accessRow{padding:10px 0;min-height:54px;width:100%;border-top:1px solid var(--line);text-align:left;overflow-wrap:anywhere}
 .accessRow small,.accessRow svg{color:#697282}
@@ -644,4 +644,4 @@ dialog:has(.projectRemoval) .primary:hover{background:#a32130}
 .viewNote img{display:block}
 dialog .memberEntry{width:100%;margin:12px 0}
 .heading .memberBadge{color:var(--accent);white-space:nowrap;gap:6px;font-size:13px}
-@media(max-width:480px){.permissions select.field{width:73px;padding:7px}.accessAdd{gap:6px}.accessAdd .primary{padding:10px}.permissions input.field{padding:8px;font-size:13px}}
+@media(max-width:480px){.permissions select.field{width:73px;padding:7px}.accessAdd{gap:6px}.accessAdd .primary{padding:10px}.permissions .accountChoice{font-size:14px}}

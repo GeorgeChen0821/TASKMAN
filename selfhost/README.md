@@ -8,12 +8,12 @@
 
 ```bash
 d=$(mktemp -d) && cd "$d" &&
-curl -q -fsSL https://raw.githubusercontent.com/GeorgeChen0821/TASKMAN/v1.3.3/selfhost/taskman -o taskman &&
-echo 'b3be578bf2428308fcf151efed67ac4e2c8775faaf233488c689ceb7a991c537  taskman' | sha256sum -c - &&
+curl -q -fsSL https://raw.githubusercontent.com/GeorgeChen0821/TASKMAN/v1.3.4/selfhost/taskman -o taskman &&
+echo '2354c515c86d8427b9e9eb05fd99d43e353e8e6cd711c12eeb2855955f87b0e7  taskman' | sha256sum -c - &&
 bash taskman install
 ```
 
-首次安装将升级到 v1.3.3 并安装 `/usr/local/bin/taskman`。以后运行 `taskman update` 检查并安装本发布分支的最新版本，运行 `taskman version` 查看当前程序版本。同版本无需重启。升级时站点会短暂中断。
+首次安装将升级到 v1.3.4 并安装 `/usr/local/bin/taskman`。以后运行 `taskman update` 检查并安装本发布分支的最新版本，运行 `taskman version` 查看当前程序版本。同版本无需重启。升级时站点会短暂中断。
 
 更新器检查本地程序指纹，校验压缩包 SHA-256，沿用现有域名和 OAuth 回调。程序备份位于 `/opt/taskman/backup-*`，SQLite 在线备份位于原数据卷内的 `/data/backup-*.db`。更新器只重建 taskman 服务。若构建或健康检查失败，会尝试恢复原文件及本地旧镜像，保留数据库中的最新写入。若提示恢复失败，请保留备份，检查构建日志及 `docker compose -p taskman logs --tail=50 taskman`。不要删除数据卷。
 
@@ -54,7 +54,7 @@ cd /opt/taskman && docker compose -p taskman exec -T taskman node server.mjs cre
 
 生成的随机密码只显示一次。请私下交给对应用户，首次登录后在左下角账户菜单修改密码。当前没有开放自行注册。
 
-在 Dashboard 的「…」或「分享」中打开「成员权限」，输入已有用户名，选择角色并确认。成员登录后从侧栏「与我共享」进入。已打开的页面会在后台轮询，刷新可立即获取最新权限。服务器会逐次核对权限，撤销后旧页面也不能提交修改。已读到或自行保存的内容无法收回。
+在 Dashboard 的「…」或「分享」中打开「成员权限」，从下拉列表选择账号和角色，再点击「添加」并确认。列表只向看板所有者和管理成员展示，自动排除所有者、已有成员和已停用账号。成员登录后从侧栏「与我共享」进入。已打开的页面会在后台轮询，刷新可立即获取最新权限。服务器会逐次核对权限，撤销后旧页面也不能提交修改。已读到或自行保存的内容无法收回。
 
 | 角色 | 能做什么 |
 | --- | --- |
@@ -70,7 +70,7 @@ cd /opt/taskman && docker compose -p taskman exec -T taskman node server.mjs cre
 从本分支构建，始终保留示例域名及通用回调配置。勿打包生产目录。运行 `npm ci && npm run build && (cd reader && node build.mjs) && node selfhost/prepare.mjs && node --test test.mjs selfhost/*.test.mjs` 后，在 selfhost 目录执行以下步骤，将示例版本替换为新版本号。
 
 ```bash
-version=1.3.4
+version=1.3.5
 printf '%s\n' "$version" > VERSION
 tar --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=644 -czf release/taskman.tar.gz VERSION server.mjs main.mjs viewer.mjs
 echo "$version $(sha256sum release/taskman.tar.gz | cut -d' ' -f1)" > release/latest

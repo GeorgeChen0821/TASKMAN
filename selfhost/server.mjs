@@ -207,7 +207,7 @@ function roster(user,p){
   const before=get('SELECT role FROM dashboard_members WHERE dashboard=? AND member=?',b.ref,member)
   if(b.role==='manager'&&(role==='manager'||before?.role==='manager'))return err(403)
   if(!allowAttempt('members:'+user,60))return err(429)
-  if(!get('SELECT 1 FROM users WHERE name=?',member))return err(404,'unknown_account')
+  if(!get('SELECT 1 FROM users WHERE name=?',member)||(!before&&disabled(member)))return err(404,'unknown_account')
   if(role==='remove')run('DELETE FROM dashboard_members WHERE dashboard=? AND member=?',b.ref,member)
   else run(`INSERT INTO dashboard_members VALUES(?,?,?) ON CONFLICT(dashboard,member)
        DO UPDATE SET role=excluded.role`,b.ref,member,role)
@@ -215,6 +215,10 @@ function roster(user,p){
   b.revision++
  }
  return Response.json({owner:b.owner,title:b.title,key:b.ref,revision:b.revision,role:b.role,
+   candidates:rows(`SELECT u.name FROM users u WHERE u.name<>?
+     AND NOT EXISTS (SELECT 1 FROM disabled_users d WHERE d.name=u.name)
+     AND NOT EXISTS (SELECT 1 FROM dashboard_members m WHERE m.dashboard=? AND m.member=u.name)
+     ORDER BY u.name COLLATE NOCASE,u.name`,b.owner,b.ref).map(row=>row.name),
    members:rows('SELECT member,role FROM dashboard_members WHERE dashboard=? ORDER BY member COLLATE NOCASE',b.ref)})
 }
 async function collaboration(req,user){

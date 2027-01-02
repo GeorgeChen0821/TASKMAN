@@ -34,17 +34,23 @@ async function members(id){
  function draw(){
   panel.innerHTML=`<div class="sharedName row">${I('LayoutDashboard')}<strong class="clip">${esc(state.title)}</strong></div>
    <p>浏览可查看全部任务、备注、图片和归档。编辑可增删和修改内容。管理还可授权浏览和编辑。仅所有者可授予管理权限、删除看板或开启公开链接。</p>
-   <div class="row accessAdd"><input class="field grow" maxlength="32" autocomplete="off" placeholder="已有账号的用户名" aria-label="成员用户名">${choose('viewer','新增成员权限')}<button type="submit" class="primary">添加</button></div>
+   ${state.candidates.length?`<div class="row accessAdd">
+    <select class="field grow accountChoice" aria-label="选择账号" required>
+     <option value="" selected disabled>选择账号</option>
+     ${state.candidates.map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join('')}
+    </select>
+    ${choose('viewer','新增成员权限')}<button type="submit" class="primary" disabled>添加</button></div>`:'<p class="accessAdd">暂无可添加的账号</p>'}
    <div class="accessRow row"><b class="grow clip">${esc(state.owner)}</b><small>所有者</small></div>
    ${state.members.map(m=>`<div class="accessRow row" data-member="${esc(m.member)}"><span class="grow clip">${esc(m.member)}</span>
     ${canChange(m)?choose(m.role,m.member+' 的权限')+btn('removeMember','移除 '+m.member,'Trash2','icon danger'):'<small>管理</small>'}</div>`).join('')}
    ${!state.members.length?'<p>还没有协作成员。公开链接可在「分享」中单独管理。</p>':''}`
-  const add=panel.querySelector('.accessAdd')
+  const picker=panel.querySelector('.accountChoice')
+  if(picker)picker.onchange=()=>{panel.querySelector('.accessAdd button').disabled=!picker.value}
   panel.closest('form').onsubmit=e=>{
    e.preventDefault()
-   const name=add.querySelector('input').value.trim()
-   if(!name||name===state.owner||state.members.some(m=>m.member===name))return fail('请填写尚未加入的用户名。')
-   const role=add.querySelector('select').value
+   const name=picker?.value
+   if(!name||!state.candidates.includes(name))return
+   const role=panel.querySelector('.accessAdd select:not(.accountChoice)').value
    if(confirm('授予「'+name+'」对「'+state.title+'」的'+roles[role]+'权限？'))request(name,role)
   }
   for(const row of panel.querySelectorAll('[data-member]')){
@@ -67,7 +73,7 @@ async function members(id){
   try{
    const body=member?{...target,action:'set',member,role,key:state.key,revision:state.revision}:{...target,action:'list'}
    const res=await fetch(permissionURL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(12000)})
-   if(!res.ok)throw Error(({401:'请重新登录。',403:'没有管理权限，请重新打开看板。',404:'找不到该账号，请核对用户名。',409:'成员或看板已变化，请关闭后重新打开。',429:'操作太频繁，请稍后重试。'})[res.status]||'无法保存，请检查用户名。')
+   if(!res.ok)throw Error(({401:'请重新登录。',403:'没有管理权限，请重新打开看板。',404:'账号已停用或不存在，请重新打开成员权限。',409:'成员或看板已变化，请关闭后重新打开。',429:'操作太频繁，请稍后重试。'})[res.status]||'无法保存，请重新选择账号。')
    state=await res.json()
    if(panel.isConnected&&dlg.open)draw()
   }catch(e){
