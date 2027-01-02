@@ -59,7 +59,11 @@ else
     217a8d27a994df66207e73b17b80a5e15a09bafe04269371bcf10fc4a28417d3:f1b3718baa23e24a11000b9626751506ba2997f480c710b77dfd1bc6b6a5873d) old=1.3.4 ;;
     *) die '未识别的程序版本或本地改动，未覆盖。' ;;
   esac
-  [[ $(digest viewer.mjs) == ffcf7fbd7ffd7b01f05af79882747e97601a77dbb0cf6b4b511d092adfdb84b6 ]] || die '分享模块有本地改动，未覆盖。'
+  if [[ $old == 1.3.4 && $(digest viewer.mjs) == e02695e16845a7c64eb316bf6e1ffaf11d722491a7a8ba3cda595ef13ec137cb ]]; then
+    old=1.3.5
+  else
+    [[ $(digest viewer.mjs) == ffcf7fbd7ffd7b01f05af79882747e97601a77dbb0cf6b4b511d092adfdb84b6 ]] || die '分享模块有本地改动，未覆盖。'
+  fi
 fi
 echo "当前 TASKMAN v$old"
 [[ $action != version ]] || exit 0
@@ -89,8 +93,8 @@ cleanup(){
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 if [[ $action == install ]]; then
-  next=1.3.4
-  sha=dfb354d8c6ce6bf11fc1958a396354552980da1211449d64364e302f923b1dee
+  next=1.3.5
+  sha=a84f212f6158021293c60a85f60ff4db27f42a8a68381c4a4873d6266f8f7232
 else
   download "$base/taskman-updates/selfhost/release/latest" "$tmp/latest"
   read -r next sha < "$tmp/latest"

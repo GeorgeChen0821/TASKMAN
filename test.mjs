@@ -1693,3 +1693,11 @@ test('account display uses authenticated name safely and falls back to email',as
  headers['oai-authenticated-user-full-name']=encodeURIComponent('陈 "<&>')
  assert.equal(await name(),'陈 "<&>')
 })
+
+test('read-only header matches the TASKMAN pixel logo and retains its viewing badge',()=>{
+ const preview=readFileSync('reader/reader.html','utf8')
+ const logo=readFileSync('app.js','utf8').split('const deskPixel=`')[1].split('`')[0]
+ assert.ok(preview.includes(logo+'TASKMAN</span>'))
+ assert.match(preview,/仅供浏览/)
+ assert.doesNotMatch(preview,/Workspace/)
+})
