@@ -8,16 +8,31 @@
 
 ```bash
 d=$(mktemp -d) && cd "$d" &&
-curl -q -fsSL https://raw.githubusercontent.com/GeorgeChen0821/TASKMAN/v1.2.0/selfhost/taskman -o taskman &&
-echo 'bb71326ffcba1198299bc4e61f632000d87da4c9b1b15f1bf7f49cf6a99f8802  taskman' | sha256sum -c - &&
+curl -q -fsSL https://raw.githubusercontent.com/GeorgeChen0821/TASKMAN/v1.3.0/selfhost/taskman -o taskman &&
+echo 'c5da4988a999f1ad288731eb962d49efe4dd4f3a3f6d28a298970579d50d35d2  taskman' | sha256sum -c - &&
 bash taskman install
 ```
 
-首次安装将升级到 v1.2.0 并安装 `/usr/local/bin/taskman`。以后运行 `taskman update` 检查并安装本发布分支的最新版本，运行 `taskman version` 查看当前程序版本。同版本无需重启。升级时站点会短暂中断。
+首次安装将升级到 v1.3.0 并安装 `/usr/local/bin/taskman`。以后运行 `taskman update` 检查并安装本发布分支的最新版本，运行 `taskman version` 查看当前程序版本。同版本无需重启。升级时站点会短暂中断。
 
 更新器检查本地程序指纹，校验压缩包 SHA-256，沿用现有域名和 OAuth 回调。程序备份位于 `/opt/taskman/backup-*`，SQLite 在线备份位于原数据卷内的 `/data/backup-*.db`。更新器只重建 taskman 服务。若构建或健康检查失败，会尝试恢复原文件及本地旧镜像，保留数据库中的最新写入。若提示恢复失败，请保留备份，检查构建日志及 `docker compose -p taskman logs --tail=50 taskman`。不要删除数据卷。
 
 v1.1.0 可在左下角账户菜单修改用户名或密码。修改成功后所有设备均需重新登录，并重新授权 ChatGPT 连接。升级本身不会修改登录凭据。
+
+## 系统管理员与用户管理
+
+升级前请确认已完成同步。已安装更新器的服务器用 SSH 执行以下命令，按提示输入要指定为系统管理员的现有 TASKMAN 用户名。
+
+```bash
+taskman update && cd /opt/taskman && read -rp "TASKMAN 管理员用户名: " tmuser && docker compose -p taskman exec -T taskman node server.mjs set-admin "$tmuser"
+```
+
+更新器会先备份数据库和程序，再重启 TASKMAN。登录框下方新增「管理员页面」入口，也可以访问本站的 `/admin`。使用指定用户的现有密码单独登录后台，有效期 15 分钟。后台和工作区分别退出，请在使用后点击「退出后台」。
+
+- 可查看用户名、看板数量、账号状态，新建用户、重置密码、强制下线、停用或重新启用普通账号。
+- 系统管理员不直接获得其他用户的私人看板权限。重置密码能让持有新密码的人登录目标账号，请慎用。新密码只显示一次，请私下传递，并提醒用户首次登录后修改。
+- 强制下线、重置和停用都会撤销该账号的网页会话和 MCP 授权。停用保留数据和成员关系，已有公开链接仍然有效。
+- 后台不能停用、重置或替换系统管理员。每个站点只有一位系统管理员，改名后权限随账号保留。再次运行 `set-admin` 会把管理权交给指定用户，并结束旧后台会话。不会依据用户名或看板管理权限自动授权。
 
 ## v1.2.0 多账号与看板权限
 
@@ -44,10 +59,10 @@ cd /opt/taskman && docker compose -p taskman exec -T taskman node server.mjs cre
 
 ## 后续发布
 
-从本分支构建，始终保留示例域名及通用回调配置。勿打包生产目录。运行 `npm ci && npm run build && (cd reader && node build.mjs) && node selfhost/prepare.mjs && node --test test.mjs selfhost/access.test.mjs` 后，在 selfhost 目录执行以下步骤，将示例版本替换为新版本号。
+从本分支构建，始终保留示例域名及通用回调配置。勿打包生产目录。运行 `npm ci && npm run build && (cd reader && node build.mjs) && node selfhost/prepare.mjs && node --test test.mjs selfhost/*.test.mjs` 后，在 selfhost 目录执行以下步骤，将示例版本替换为新版本号。
 
 ```bash
-version=1.2.1
+version=1.3.1
 printf '%s\n' "$version" > VERSION
 tar --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=644 -czf release/taskman.tar.gz VERSION server.mjs main.mjs viewer.mjs
 echo "$version $(sha256sum release/taskman.tar.gz | cut -d' ' -f1)" > release/latest
