@@ -1,0 +1,133 @@
+#!/bin/bash
+# TASKMAN self-hosted updater
+set -Eeuo pipefail
+umask 077
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+die(){ echo "$*" >&2; exit 1; }
+dc(){ docker compose -p taskman "$@"; }
+download(){
+  curl -q --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 12 --max-time 120 --retry 2 "$1" -o "$2"
+}
+digest(){ sha256sum "$1" | cut -d' ' -f1; }
+server_digest(){ sed '/^const redirects=/d;/^const origin=/d' "$1" | sha256sum | cut -d' ' -f1; }
+fingerprint(){
+  server_digest server.mjs
+  digest main.mjs
+  digest viewer.mjs
+}
+valid_version(){ [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; }
+healthy(){
+  dc exec -T taskman node -e "fetch('http://127.0.0.1:3187/health',{signal:AbortSignal.timeout(4000)}).then(async r=>process.exit(r.ok && await r.text()==='taskman-ok'?0:1))" >/dev/null 2>&1 &&
+  [[ $(curl -q --noproxy '*' -fs --max-time 5 --resolve "$host:443:127.0.0.1" "https://$host/health") == taskman-ok ]]
+}
+wait_site(){
+  for i in {1..25}; do
+    if healthy; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
+base=https://raw.githubusercontent.com/GeorgeChen0821/TASKMAN
+bin=/usr/local/bin/taskman
+action=${1:-help}
+case "$action" in
+  install|update|version) ;;
+  *) echo '用法：taskman update 或 taskman version'; exit 2 ;;
+esac
+[[ $EUID == 0 ]] || die '请使用 root 执行。'
+script=$(realpath "$0")
+cd /opt/taskman
+exec 9>.taskman-lock
+flock -n 9 || die '另一项更新正在进行。'
+files=(server.mjs main.mjs viewer.mjs)
+for file in "${files[@]}" Dockerfile compose.yaml .dockerignore; do
+  [[ -s $file && ! -L $file ]] || die "未识别的安装目录，缺少 $file 或文件是符号链接。"
+done
+old=0.71.0
+if [[ -s .taskman-state ]]; then
+  read -r old < .taskman-state
+  valid_version "$old" && [[ "$(tail -n +2 .taskman-state)" == "$(fingerprint)" ]] || die '检测到程序文件被修改，已停止。'
+else
+  case "$(server_digest server.mjs):$(digest main.mjs)" in
+    0e7b104bb55672c139ca2722ee3afc699a3dd63dcda0d2718a187129b4597b72:fda3e2a6089892b4e2bd4047b0de5343bd4a81d8f82e6b87b91707ca163477e5) ;;
+    fba5f69da236d7cd283b92ede930a934642719e86176f142d30d8d5e983ce6fb:573662026c03f736e48a77040882453dafbd10e15c1ddd3e241a46a8cbf7efb5) old=1.1.0 ;;
+    *) die '未识别的程序版本或本地改动，未覆盖。' ;;
+  esac
+  [[ $(digest viewer.mjs) == ffcf7fbd7ffd7b01f05af79882747e97601a77dbb0cf6b4b511d092adfdb84b6 ]] || die '分享模块有本地改动，未覆盖。'
+fi
+echo "当前 TASKMAN v$old"
+[[ $action != version ]] || exit 0
+if [[ $action == install && ( -e $bin || -L $bin ) ]]; then
+  cmp -s "$script" "$bin" || die "$bin 已存在且内容不同，未覆盖。"
+fi
+host=$(sed -n "s|^const origin='https://\\([a-zA-Z0-9.-]*\\)'$|\\1|p" server.mjs)
+[[ $host =~ ^[a-zA-Z0-9.-]+$ && $(grep -c '^const redirects=' server.mjs) == 1 ]] || die '未识别的域名或 MCP 配置。'
+tmp=$(mktemp -d "$PWD/.update-XXXXXXXX")
+changed=no
+cleanup(){
+  rc=$?
+  trap - EXIT
+  if [[ $changed == yes ]]; then
+    echo '升级未通过检查，正在恢复原程序。' >&2
+    if cp -p "$save/"*.mjs . && docker image tag "$oldimage" "$image" &&
+       dc up -d --no-deps --no-build --pull never taskman && wait_site; then
+      echo "已恢复 TASKMAN v$old，未回退数据库。" >&2
+    else
+      echo "恢复未通过检查，请保留 $save 并检查容器日志。" >&2
+    fi
+    rc=1
+  fi
+  rm -rf -- "$tmp"
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+if [[ $action == install ]]; then
+  next=1.1.0
+  sha=ff76ca54f9e1eff37f3bae9d606d2103e4b22e3494e25eac6dd79b4abfba21b0
+else
+  download "$base/taskman-updates/selfhost/release/latest" "$tmp/latest"
+  read -r next sha < "$tmp/latest"
+fi
+valid_version "$next" && [[ $sha =~ ^[a-f0-9]{64}$ ]] || die '版本信息无效。'
+[[ $(printf '%s\n' "$old" "$next" | sort -V | head -1) == "$old" ]] || die '拒绝降级。'
+if [[ $old != "$next" ]]; then
+  echo "正在下载 TASKMAN v$next …"
+  download "$base/v$next/selfhost/release/taskman.tar.gz" "$tmp/app.tgz"
+  [[ $(digest "$tmp/app.tgz") == "$sha" ]] || die '升级包 SHA-256 不匹配，未安装。'
+  for f in VERSION "${files[@]}"; do
+    tar -xzOf "$tmp/app.tgz" -- "$f" > "$tmp/$f"
+    [[ -s $tmp/$f ]] || die "缺少 $f"
+  done
+  [[ $(cat "$tmp/VERSION") == "$next" ]] || die '包内版本不一致。'
+  awk 'NR==FNR {if(/^const origin=/)o=$0; if(/^const redirects=/)r=$0; next}
+    /^const origin=/ {$0=o} /^const redirects=/ {$0=r} {print}' server.mjs "$tmp/server.mjs" > "$tmp/configured"
+  mv "$tmp/configured" "$tmp/server.mjs"
+  cmp -s <(grep -E '^const (origin|redirects)=' server.mjs) <(grep -E '^const (origin|redirects)=' "$tmp/server.mjs") || die '域名或 MCP 回调配置不一致。'
+  wait_site || die '更新前站点健康检查失败，未修改。'
+  for f in "${files[@]}"; do dc exec -T taskman node --input-type=module --check < "$tmp/$f"; done
+  id=$(dc ps -q taskman)
+  oldimage=$(docker inspect -f '{{.Image}}' "$id")
+  image=$(docker inspect -f '{{.Config.Image}}' "$id")
+  [[ -n $oldimage && -n $image ]] || die '未找到原镜像。'
+  save=$(mktemp -d "$PWD/backup-$old-XXXXXXXX")
+  cp -p "${files[@]}" "$save/"
+  if [[ -f .taskman-state ]]; then cp -p .taskman-state "$save/"; fi
+  echo "$oldimage" > "$save/image"
+  dc exec -T taskman node server.mjs backup
+  echo "数据库已备份至容器 /data，原程序位于 $save"
+  changed=yes
+  cp "$tmp/"*.mjs .
+  dc build taskman >"$save/build.log" 2>&1 || die "镜像构建失败，详见 $save/build.log"
+  dc up -d --no-deps --no-build --pull never taskman
+  wait_site || die '新版本未通过健康检查。'
+else
+  echo '已是此版本，无需重启。'
+fi
+if [[ $action == install ]] && ! cmp -s "$script" "$bin"; then
+  install -m 0755 "$script" "$bin"
+fi
+{ echo "$next"; fingerprint; } > "$tmp/state"
+mv "$tmp/state" .taskman-state
+changed=no
+echo "TASKMAN v$next 已就绪。以后运行 taskman update 即可更新。"

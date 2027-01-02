@@ -1,0 +1,20 @@
+services:
+  taskman:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - store:/data
+    networks:
+      default:
+        aliases: [taskman-private-app]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3187/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+      start_period: 8s
+volumes:
+  store:

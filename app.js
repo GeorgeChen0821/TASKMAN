@@ -566,9 +566,62 @@ function closeMenu(){
  if(pop.querySelector?.('.accountExit'))$('.foot')?.setAttribute('aria-expanded','false')
  pop.innerHTML=''
 }
+function editAccount(focus){
+ if(writing||pending!==null)return toast('请先等看板同步完成，再修改账号。')
+ const fields=`
+  ${field('用户名',textField('username',accountName,'','text','autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required'))}
+  <p class="accountHint">可使用英文字母、数字、下划线和短横线，最多 32 位。</p>
+  ${field('当前密码',textField('currentPassword','','请输入当前密码','password','autocomplete="current-password" required'))}
+  ${field('新密码',textField('newPassword','','只改用户名时留空','password','autocomplete="new-password"'))}
+  ${field('确认新密码',textField('confirmPassword','','再次输入新密码','password','autocomplete="new-password"'))}
+  <p class="accountNotice">新密码至少 12 位。保存后，所有设备都需要重新登录，ChatGPT 也需要重新连接 TASKMAN。看板和分享链接会保留。</p>`
+ modal('用户名和密码',fields,async values=>{
+  if(busy)return
+  if(writing||pending!==null)return fail('请等待看板同步完成。')
+  if(!/^[a-zA-Z0-9_-]{1,32}$/.test(values.username))return fail('请检查用户名格式。')
+  if(values.newPassword!==values.confirmPassword)return fail('两次输入的新密码不一致。')
+  if(values.newPassword&&[...values.newPassword].length<12)return fail('新密码至少需要 12 位。')
+  if(!values.newPassword&&values.username===accountName)return fail('请输入新的用户名或密码。')
+  busy=true
+  $('#error').textContent=''
+  form.querySelectorAll('button,input').forEach(el=>el.disabled=true)
+  submit.textContent='正在保存…'
+  try{
+   const response=await fetch('/api/account',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({account:accountName,username:values.username,currentPassword:values.currentPassword,newPassword:values.newPassword}),
+    signal:AbortSignal.timeout(20000)})
+   if(response.status===204){form.reset();location.replace('/login?updated=1');return}
+   const errors={400:'请检查用户名和新密码，不能使用原密码。',401:'登录已失效，请重新登录。',403:'当前密码验证失败，请重试。',409:'该用户名已被使用，请换一个。',429:'尝试次数过多，请稍后重试。'}
+   fail(errors[response.status]||'账号更新未完成，请稍后重试。')
+  }catch{fail('未收到服务器确认，请在新标签页核对登录状态。')}
+  finally{
+   form.elements.currentPassword.value=''
+   form.querySelectorAll('button,input').forEach(el=>el.disabled=false)
+   submit.textContent='保存并重新登录'
+   busy=false
+  }
+ },'保存并重新登录')
+ let busy=false
+ const form=dlg.querySelector('form'),submit=form.querySelector('.primary')
+ form.method='post'
+ form.className='accountForm'
+ $('#error').setAttribute('role','alert')
+ const preventDismiss=e=>{if(busy)e.preventDefault()}
+ dlg.addEventListener('cancel',preventDismiss)
+ dlg.addEventListener('close',()=>{
+  dlg.removeEventListener('cancel',preventDismiss)
+  form.reset()
+  form.remove()
+ },{once:true})
+ form.elements[focus].focus()
+ form.elements[focus].select()
+}
 function accountMenu(el){
  const r=el.getBoundingClientRect()
- pop.innerHTML=`<div class="menu"><a class="accountExit row" href="/signout-with-chatgpt?return_to=%2F" target="_top">${I('LogOut')}登出</a></div>`
+ const settings=document.body?.dataset?.selfHosted==='true'?`
+  <button type="button" data-a="editAccount:username">${I('CircleUserRound')}修改用户名</button>
+  <button type="button" data-a="editAccount:newPassword">${I('LockKeyhole')}修改密码</button><hr>`:''
+ pop.innerHTML=`<div class="menu">${settings}<a class="accountExit row" href="/signout-with-chatgpt?return_to=%2F" target="_top">${I('LogOut')}登出</a></div>`
  const link=pop.querySelector('a')
  Object.assign(link.parentElement.style,{left:r.left+'px',bottom:Math.max(6,innerHeight-r.top+4)+'px',width:r.width+'px'})
  el.setAttribute('aria-expanded','true')
@@ -580,7 +633,7 @@ function accountMenu(el){
    toast('还有修改未保存到云端，请同步完成后再登出。')
   }
  }
- link.focus({preventScroll:true})
+ pop.querySelector('button,a').focus({preventScroll:true})
 }
 function menu(el,items){
  closeMenu()
@@ -1814,6 +1867,7 @@ document.addEventListener('click',e=>{
  case 'settings':settings();return
  case 'export':download();return
  case 'import':$('#import').click();return
+ case 'editAccount':if(document.body.dataset.selfHosted==='true')editAccount(id);return
  case 'close':dlg.close();return
  case 'view':view=+id;break
  case 'month':if(+id)month.setMonth(month.getMonth()+ +id);else{month=new Date();month.setDate(1)}break
