@@ -555,6 +555,7 @@ function render(){
  <div class="tools row"><button data-a="filter" class="action ${filter==='all'?'':'activeFilter'}" aria-label="筛选">${I('ListFilter')}<span>${filter==='all'?'筛选':filters[filter]}</span></button>
  ${view!==2?`<button class="action ${sort===defaultSort?'':'activeFilter'}" aria-label="排序" title="${sort==='urgent'?'按最早的未完成截止时间排序，无日期的任务排在最后':sorts[sort]}" data-a="sort">${I('ArrowUpDown')}<span>${sorts[sort]}</span></button>` : ''}
  <button class="action" type="button" data-a="settings" aria-label="设置" title="设置">${I('Settings')}<span>设置</span></button>
+ <tm-theme></tm-theme>
  ${view===1?`<span class="vline"></span>${btn('expandAll',all?'收起全部子任务':'展开全部子任务',all?'ChevronsDownUp':'ChevronsUpDown')}`:''}</div></div>
  ${filter!=='all'?`<div class="row" style="margin-top:12px"><button data-a="setfilter:all" class="action activeFilter">${filters[filter]} ${I('X')}</button></div>`:''}
  ${view===2?calendar(tasks):tasks.length||(!view&&filter==='all'&&(scope==='all'||scope==='today'||scope==='archive'||proj(scope)))?view===0?board(tasks):list(tasks):`<div class="empty">这里暂时没有任务<br><button class="action" data-a="scope:all">返回当前 Dashboard</button></div>`}</main>`

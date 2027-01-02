@@ -4,7 +4,7 @@ const names='Users LogOut Share Share2 Eye LockKeyhole PanelLeft Search LayoutDa
 const icons={}
 for(const n of names) if(lucide[n]) icons[n]=lucide[n].map(([tag,a])=>'<'+tag+' '+Object.entries(a).map(([k,v])=>k+'="'+v+'"').join(' ')+'/>').join('')
 const quill=read('node_modules/quill/dist/quill.js').replace(/\/\/# sourceMappingURL=.*/,'')
-const html=read('shell.html').replace('/*style*/',()=>read('node_modules/quill/dist/quill.core.css')+'\n'+read('style.css').replace('COVERS','data:image/webp;base64,'+fs.readFileSync('covers.webp').toString('base64'))).replace('//script',()=>'/* '+read('node_modules/quill/LICENSE')+' */\n'+quill+';\n/* '+read('LICENSE-lucide')+' */\nconst icons='+JSON.stringify(icons)+';\n'+read('deadlines.js')+'\n'+read('app.js')+'\n'+read('schedule.js')+'\n'+read('documents.js')+'\n'+read('collaboration.js')+'\n'+read('sync.js')+'\n'+read('share-dialog.js'))
+const html=read('shell.html').replace('</head>',()=>read('reader/theme.html')+'</head>').replace('/*style*/',()=>read('node_modules/quill/dist/quill.core.css')+'\n'+read('style.css').replace('COVERS','data:image/webp;base64,'+fs.readFileSync('covers.webp').toString('base64'))).replace('//script',()=>'/* '+read('node_modules/quill/LICENSE')+' */\n'+quill+';\n/* '+read('LICENSE-lucide')+' */\nconst icons='+JSON.stringify(icons)+';\n'+read('deadlines.js')+'\n'+read('app.js')+'\n'+read('schedule.js')+'\n'+read('documents.js')+'\n'+read('collaboration.js')+'\n'+read('sync.js')+'\n'+read('share-dialog.js'))
 fs.mkdirSync('dist/server',{recursive:true})
 fs.mkdirSync('dist/.openai',{recursive:true})
 const hosting = '.openai/hosting.json'

@@ -1,0 +1,44 @@
+<style>
+tm-theme{display:inline-flex;flex:none;vertical-align:middle}
+tm-theme button.themeToggle{box-sizing:border-box;display:grid;place-items:center;width:36px;height:36px;margin:0;padding:0;cursor:pointer;background:transparent;border:0;border-radius:9px;color:#b8bac5}
+tm-theme .themeToggle svg{grid-area:1/1;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+tm-theme button.themeToggle:is(:hover,:focus-visible){color:#c2f76a;background:#c2f76a13;outline-offset:1px}
+[data-theme=light] tm-theme button.themeToggle{color:#525b69}
+[data-theme=light] tm-theme button.themeToggle:is(:hover,:focus-visible){background:#e8f6d5;color:#406810}
+[data-theme=dark] tm-theme .moon,[data-theme=light] tm-theme .sun{display:none}
+</style>
+<script data-appearance>
+(()=>{
+ const key='taskman.theme',root=document.documentElement
+ function apply(value){
+  const light=value==='light'
+  root.dataset.theme=light?'light':'dark'
+  document.querySelector('meta[name="theme-color"]').content=light?'#f6f7f9':'#121315'
+  for(const control of document.querySelectorAll('tm-theme'))control.update()
+ }
+ let initial
+ try{initial=localStorage.getItem(key)}catch{}
+ window.addEventListener('storage',e=>{if(e.key===key||e.key===null)apply(e.newValue)})
+ customElements.define('tm-theme',class extends HTMLElement{
+  connectedCallback(){
+   if(!this.button){
+    this.button=document.createElement('button')
+    this.button.className='themeToggle'
+    this.button.type='button'
+    this.button.innerHTML='<svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13.5A9 9 0 0 1 10.5 3.2a9 9 0 1 0 10.3 10.3Z"/></svg>'
+    this.button.onclick=()=>{
+     apply(root.dataset.theme==='light'?'dark':'light')
+     try{localStorage.setItem(key,root.dataset.theme)}catch{}
+    }
+    this.append(this.button)
+   }
+   this.update()
+  }
+  update(){
+   this.button.title=root.dataset.theme==='light'?'切换到深色模式':'切换到浅色模式'
+   this.button.setAttribute('aria-label',this.button.title)
+  }
+ })
+ apply(initial)
+})()
+</script>

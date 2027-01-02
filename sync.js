@@ -75,12 +75,12 @@ async function refresh(){
   const res=await fetch(endpoint,{cache:'no-store',headers:revision?{'X-Workspace-Version':revision}:{},signal:AbortSignal.timeout(18000)})
   if(started!==generation||!available())return
   if(res.status===401&&!workspace){
-   app.innerHTML='<div class="waiting"><a class="primary" href="/signin-with-chatgpt?return_to=%2F" target="_top">登录 TASKMAN</a></div>'
+   app.innerHTML='<div class="waiting"><tm-theme></tm-theme><a class="primary" href="/signin-with-chatgpt?return_to=%2F" target="_top">登录 TASKMAN</a></div>'
    return
   }
   if(team&&(res.status===403||res.status===401)){
    workspace=null;current=null;data=null;problem=''
-   app.innerHTML='<div class="waiting">登录已过期或无权访问该看板。<a class="primary" href="/">返回我的工作空间</a></div>'
+   app.innerHTML='<div class="waiting"><tm-theme></tm-theme>登录已过期或无权访问该看板。<a class="primary" href="/">返回我的工作空间</a></div>'
    return
   }
   if(res.status===304){problem='';return}
@@ -101,7 +101,7 @@ async function refresh(){
   render()
  }catch{
   if(!workspace){
-   app.innerHTML='<div class="waiting">无法读取云端工作空间，请检查网络和登录状态。<button class="primary" id="retry">重新加载</button></div>'
+   app.innerHTML='<div class="waiting"><tm-theme></tm-theme>无法读取云端工作空间，请检查网络和登录状态。<button class="primary" id="retry">重新加载</button></div>'
    $('#retry').onclick=()=>location.reload()
   }else if(started===generation)problem='暂时无法连接云端。'
  }finally{reading=false;paintSync()}
@@ -112,5 +112,5 @@ window.addEventListener('online',resume)
 window.addEventListener('beforeunload',e=>{if(pending!==null){e.preventDefault();e.returnValue=true}})
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resume()})
 setInterval(()=>{if(!document.hidden&&workspace&&problem!==conflict)resume()},30000)
-app.innerHTML='<div class="waiting">正在载入工作空间…</div>'
+app.innerHTML='<div class="waiting"><tm-theme></tm-theme>正在载入工作空间…</div>'
 refresh()

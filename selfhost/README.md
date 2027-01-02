@@ -8,12 +8,12 @@
 
 ```bash
 d=$(mktemp -d) && cd "$d" &&
-curl -q -fsSL https://raw.githubusercontent.com/GeorgeChen0821/TASKMAN/v1.3.5/selfhost/taskman -o taskman &&
-echo 'bdd22f4a55c5d8e39792796fdab0ddcf0c193b0b13f601780e3e9843418eeb88  taskman' | sha256sum -c - &&
+curl -q -fsSL https://raw.githubusercontent.com/GeorgeChen0821/TASKMAN/v1.3.6/selfhost/taskman -o taskman &&
+echo '4d5334e399c70e6df9058da67ebbafd94337a8e3eb307769038258f29b13127a  taskman' | sha256sum -c - &&
 bash taskman install
 ```
 
-首次安装将升级到 v1.3.5 并安装 `/usr/local/bin/taskman`。以后运行 `taskman update` 检查并安装本发布分支的最新版本，运行 `taskman version` 查看当前程序版本。同版本无需重启。升级时站点会短暂中断。
+首次安装将升级到 v1.3.6 并安装 `/usr/local/bin/taskman`。以后运行 `taskman update` 检查并安装本发布分支的最新版本，运行 `taskman version` 查看当前程序版本。同版本无需重启。升级时站点会短暂中断。
 
 更新器检查本地程序指纹，校验压缩包 SHA-256，沿用现有域名和 OAuth 回调。程序备份位于 `/opt/taskman/backup-*`，SQLite 在线备份位于原数据卷内的 `/data/backup-*.db`。更新器只重建 taskman 服务。若构建或健康检查失败，会尝试恢复原文件及本地旧镜像，保留数据库中的最新写入。若提示恢复失败，请保留备份，检查构建日志及 `docker compose -p taskman logs --tail=50 taskman`。不要删除数据卷。
 
@@ -70,7 +70,7 @@ cd /opt/taskman && docker compose -p taskman exec -T taskman node server.mjs cre
 从本分支构建，始终保留示例域名及通用回调配置。勿打包生产目录。运行 `npm ci && npm run build && (cd reader && node build.mjs) && node selfhost/prepare.mjs && node --test test.mjs selfhost/*.test.mjs` 后，在 selfhost 目录执行以下步骤，将示例版本替换为新版本号。
 
 ```bash
-version=1.3.6
+version=1.3.7
 printf '%s\n' "$version" > VERSION
 tar --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=644 -czf release/taskman.tar.gz VERSION server.mjs main.mjs viewer.mjs
 echo "$version $(sha256sum release/taskman.tar.gz | cut -d' ' -f1)" > release/latest

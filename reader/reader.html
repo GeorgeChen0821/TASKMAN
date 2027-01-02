@@ -36,6 +36,20 @@ time{font-size:13px;color:var(--muted);white-space:nowrap;font-variant-numeric:t
 #notice{text-align:center;margin:14vh auto 0}#notice:empty{display:none}#notice button{margin:18px auto;display:block}
 @media(max-width:1040px){#board{grid-template-columns:1fr 1fr}.cards{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:710px){nav{height:60px;font-size:16px}#board{display:block}.finished{border:0;border-top:1px solid #2a2c30;margin-top:28px;padding:22px 0 0}.bar{margin:22px 0}.cards{gap:13px}.bar button{font-size:13px;padding:6px 9px}article{padding:16px}h2{margin-bottom:14px}}
+[data-theme=light] body{color-scheme:light;background:#f6f7f9;color:#1c2028;--edge:#dfe3e9;--muted:#606875;--lime:#507a17}
+[data-theme=light] header,[data-theme=light] article{background:white;border-color:var(--edge)}
+[data-theme=light] .badge{background:#edf8dc;color:#446517;border-color:#cfe4ac}
+[data-theme=light] .count,[data-theme=light] .track{background:#e6e9ee;color:#4f5765}
+[data-theme=light] :is(button,summary,li){color:#384152;border-color:var(--edge)}
+[data-theme=light] :is(button,summary):hover{color:var(--lime)}
+[data-theme=light] :is(.empty,.finished,li ul){border-color:var(--edge)}
+[data-theme=light] .done span{color:#717887}
+[data-theme=light] .done:before{color:white}
+[data-theme=light] .late{color:#c02036}
+[data-theme=light] .soon{color:#b53531}
+[data-theme=light] .near{color:#925600}
+[data-theme=light] .today{color:#7536ba}
+@media(max-width:360px){nav{gap:4px;padding-inline:12px}.badge{padding-inline:6px}.brand{gap:4px}}
 </style>
 <header><nav><span class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 18" role="img" aria-label="对着电脑工作的像素小人" shape-rendering="crispEdges">
  <path fill="#705485" d="M3 2h8v1h1v2h1v3h-1v2h-2v1H3v-1H2V9H1V5h1V3h1z"/>
@@ -55,7 +69,7 @@ time{font-size:13px;color:var(--muted);white-space:nowrap;font-variant-numeric:t
  <path fill="#859bcf" d="M14 10h6v2h-1v3h-7v-2h1v-2h1z"/>
  <path fill="#edffce" d="M15 12h2v1h-2z"/>
  <path fill="#657098" d="M0 16h20v1H0z"/>
-</svg>TASKMAN</span><span class="badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>仅供浏览</span></nav></header>
+</svg>TASKMAN</span><span class="badge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>仅供浏览</span><tm-theme></tm-theme></nav></header>
 <main><div id="notice" role="status">正在读取看板…</div><div id="content" hidden><div class="bar"><h1></h1><button type="button" id="toggle">展开全部</button></div><div id="board"></div></div></main>
 <script>
 const $=s=>document.querySelector(s)

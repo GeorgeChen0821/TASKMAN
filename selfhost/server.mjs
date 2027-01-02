@@ -1,7 +1,7 @@
 import {createServer} from 'node:http'
 import {DatabaseSync,backup} from 'node:sqlite'
 import {randomBytes,createHash,scryptSync,timingSafeEqual} from 'node:crypto'
-import main,{deriveDeadlines,syncViews} from './main.mjs'
+import main,{deriveDeadlines,syncViews,themeHead} from './main.mjs'
 import viewer from './viewer.mjs'
 process.umask(0o077)
 const origin='https://task.example.com'
@@ -130,6 +130,7 @@ const redirect=(location,c)=>new Response(null,{status:303,headers:{location,...
 const err=(status=400,error='invalid_request')=>Response.json({error},{status})
 const esc=s=>s.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')
 function page(title,body,{wide=false,login=false,status=200}={}){
+ const nonce=rand()
  return new Response(`<!doctype html><html lang="zh-CN"><meta charset=utf-8><meta name="referrer" content="same-origin"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TASKMAN</title>
  <style>*{box-sizing:border-box}body{margin:0;display:grid;place-items:center;min-height:100dvh;background:#121315;color:#eee;font:15px system-ui}main{background:#202125;border:1px solid #33353a;border-radius:20px;padding:32px;width:min(92vw,390px)}b,a{color:#c2f76a}h1{font-size:24px}input,button{display:block;width:100%;margin:7px 0 18px;font:inherit;border:1px solid #46474e;background:#17181b;color:white;border-radius:9px;padding:12px}button{background:#c2f76a;color:#161818;font-weight:700;cursor:pointer}p{line-height:1.6}main{position:relative;margin:28px 0}main.wide{width:min(92vw,640px)}h1{font-size:25px;letter-spacing:-.6px}a{text-decoration:none}a:hover{text-decoration:underline}button,.primary{font-weight:650;cursor:pointer}button:hover,.primary:hover{background:#d6ff95;text-decoration:none}
 .entry,.back{display:flex;align-items:center;justify-content:center;gap:7px;color:#acaeb9;font-size:14px}.entry{position:absolute;top:calc(100% + 15px);left:0;width:100%;padding:6px 0 24px}.entry:hover,.back:hover{color:#c2f76a}.exit{position:absolute;right:26px;top:25px}.exit button{background:none;color:#b1b2bd;border:0;padding:7px;margin:0;font-size:13px;width:auto}.exit button:hover{color:white}
@@ -138,8 +139,22 @@ article{border-top:1px solid #383940;padding:18px 0}.identity{flex:1;min-width:0
 .tag{color:#bce879;background:#303925;border-radius:6px;padding:4px 8px;font-size:12px}.off{color:#ffbca5;background:#402f2c}.ops{margin-top:12px;gap:8px;flex-wrap:wrap}.ops a{padding:8px 11px;background:#2c2d33;color:#dedfe6;font-size:13px;border-radius:7px}.ops .warn{color:#ffb4a1}
 .note{line-height:1.75}code{display:block;background:#121315;color:#c2f76a;padding:14px;border-radius:10px;overflow-wrap:anywhere;user-select:all;margin:16px 0 24px}
 @media(max-width:500px){main{padding:24px 19px}.exit{right:14px;top:19px}input{font-size:16px}.ops a{flex:1;text-align:center;padding:10px 4px}main:has(.entry){margin-bottom:70px}}
-.ops .warn,.warning{color:#ff9090}.ops .warn{background:#40292e}.destructive{color:#fff;background:#b63542;border-color:#b63542}.destructive:hover{background:#992937}.hint{color:#acafba;font-size:13px}.ops{display:grid;grid-template-columns:repeat(4,1fr);text-align:center}.ops:has(a:only-child),.ops:has(a:nth-child(2):last-child){grid-template-columns:repeat(2,1fr)}@media(max-width:420px){.ops{grid-template-columns:repeat(2,1fr)}} </style>
- <main class="${wide?'wide':''}"><b>TASKMAN</b><h1>${title}</h1>${body}${login?'<a href="/admin" class="entry"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3 4 6v6q0 6 8 10 8-4 8-10V6Z"/><path d="m8 12 3 3 5-6"/></svg>管理员页面</a>':''}</main></html>`,{status,headers:{'content-type':'text/html;charset=utf-8','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"}})
+.ops .warn,.warning{color:#ff9090}.ops .warn{background:#40292e}.destructive{color:#fff;background:#b63542;border-color:#b63542}.destructive:hover{background:#992937}.hint{color:#acafba;font-size:13px}.ops{display:grid;grid-template-columns:repeat(4,1fr);text-align:center}.ops:has(a:only-child),.ops:has(a:nth-child(2):last-child){grid-template-columns:repeat(2,1fr)}@media(max-width:420px){.ops{grid-template-columns:repeat(2,1fr)}}
+ .authTheme{position:absolute;top:21px;right:24px}main:has(.exit) .authTheme{right:104px}
+ @media(max-width:500px){.authTheme{top:16px;right:14px}main:has(.exit) .authTheme{right:89px}}
+ [data-theme=dark]{color-scheme:dark}
+ [data-theme=light] body{background:#f6f7f9;color:#1c2028}
+ [data-theme=light] main,[data-theme=light] article{background:white;border-color:#dfe3e9}
+ [data-theme=light] button:not(.destructive){border-color:transparent}
+ [data-theme=light] input{background:#f8fafc;color:#1c2028;border-color:#cdd3dc}
+ [data-theme=light] :is(b,a,.exit button:hover){color:#466d15}
+ [data-theme=light] :is(.summary,small,.hint,.exit button){color:#5b6371}
+ [data-theme=light] :is(i,.tag,code){background:#edf8dc;color:#45651a}
+ [data-theme=light] .ops a{background:#eef1f5;color:#333d4b}
+ [data-theme=light] :is(.off,.ops .warn,.warning){color:#ac2638;background:#ffeff0}
+ [data-theme=light] a.primary{color:#161818}
+ </style><meta name="theme-color" content="#121315">${themeHead.replace('<script data-appearance>',`<script nonce="${nonce}">`)}
+ <main class="${wide?'wide':''}"><b>TASKMAN</b><tm-theme class="authTheme"></tm-theme><h1>${title}</h1>${body}${login?'<a href="/admin" class="entry"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3 4 6v6q0 6 8 10 8-4 8-10V6Z"/><path d="m8 12 3 3 5-6"/></svg>管理员页面</a>':''}</main></html>`,{status,headers:{'content-type':'text/html;charset=utf-8','Content-Security-Policy':`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'`}})
 }
 const attempts=new Map()
 setInterval(()=>attempts.clear(),60000).unref()
@@ -497,7 +512,7 @@ async function route(req){
  // Only the application bundle may run scripts, including when displaying
  // data supplied by another account.
  const nonce=rand()
- const html=(await pageResponse.text()).replace('<script>',`<script nonce="${nonce}">`)
+ const html=(await pageResponse.text()).replace('<script data-appearance>',`<script nonce="${nonce}">`).replace('<script>',`<script nonce="${nonce}">`)
  const policy=pageResponse.headers.get('Content-Security-Policy')
  pageResponse.headers.set('Content-Security-Policy',policy.replace("script-src 'unsafe-inline' 'self'",`script-src 'nonce-${nonce}'`))
  return new Response(html,{headers:pageResponse.headers})

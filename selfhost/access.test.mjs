@@ -55,7 +55,15 @@ test('v1.1 private workspaces migrate to scoped, revocable collaboration',async 
  await call('',acl,401)
  await call('alice',acl,403,{action:'list',id:'main'},null,{origin:'https://other.example.com'})
  const page=await call('alice','/')
- assert.match(page.headers.get('content-security-policy'),/script-src 'nonce-/)
+ for(const [response,count] of [[page,2],[await call('','/login'),1],[await call('','/admin'),1]]){
+  const nonce=response.headers.get('content-security-policy').match(/script-src 'nonce-([^']+)'/)[1]
+  const html=await response.text()
+  assert.equal(html.split('<script nonce="'+nonce+'">').length-1,count)
+  assert.match(html,/<tm-theme/)
+ }
+ const shared=await (await call('','/shared/')).text()
+ assert.match(shared,/<tm-theme>/)
+ assert.match(shared,/taskman\.theme/)
  assert.deepEqual(await (await call('alice',space)).json(),original)
  const own={version:2,current:'main',dashboards:[board('main','Personal')]}
  await call('bob',space,200,own,'empty')

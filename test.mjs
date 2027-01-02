@@ -403,7 +403,7 @@ test('task note editor formats a range and pastes a picture at the cursor, then 
   w.HTMLDialogElement.prototype.close=function(){this.open=false}
   w.Range.prototype.getBoundingClientRect=()=>new w.DOMRect()
   w.Range.prototype.getClientRects=()=>[]
-  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+  w.eval(w.document.querySelector('body script').textContent.split('// Write one document')[0]+`
   var save=()=>{};render=()=>{}
   loadWorkspace(wrapDashboard(sample()))
   data.tasks[0].notes='旧备注 <b>原文</b>'
@@ -511,7 +511,7 @@ test('minute deadlines only show while editing and survive draft, nested and sto
   w.HTMLElement.prototype.scrollIntoView=()=>{}
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
   w.HTMLDialogElement.prototype.close=function(){this.open=false}
-  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+  w.eval(w.document.querySelector('body script').textContent.split('// Write one document')[0]+`
    var save=()=>{};render=()=>{}
    loadWorkspace(wrapDashboard(sample()))
    const first=data.tasks[0]
@@ -674,7 +674,7 @@ test('peer links search, save, navigate both ways, preserve independent cards an
   w.HTMLElement.prototype.scrollIntoView=()=>{}
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
   w.HTMLDialogElement.prototype.close=function(){this.open=false}
-  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+  w.eval(w.document.querySelector('body script').textContent.split('// Write one document')[0]+`
    var save=()=>{};render=()=>{}
    loadWorkspace(wrapDashboard(sample()))
    const [left,right,hidden]=data.tasks
@@ -955,7 +955,7 @@ test('mobile and desktop sidebar search, sorting and selected board share contro
     requests.push(body.action+':'+body.id)
     return Response.json(body.action==='start'?{url}:{})
    }
-   w.eval(w.document.querySelector('script').textContent)
+   w.eval(w.document.querySelector('body script').textContent)
    await tick()
    const q=s=>w.document.querySelector(s)
    q('.foot').click()
@@ -1009,7 +1009,7 @@ test('automatic deadlines unlock on last completion or removal and restore manua
   w.HTMLElement.prototype.scrollIntoView=()=>{}
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
   w.HTMLDialogElement.prototype.close=function(){this.open=false}
-  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+  w.eval(w.document.querySelector('body script').textContent.split('// Write one document')[0]+`
    var save=()=>{},syncLabel=()=>''
    const content=sample(), root=content.tasks[0]
    root.id='gold';root.open=true;root.due='2027-01-05';root.dueTime='13:05'
@@ -1240,7 +1240,7 @@ test('parent deletion offers keep or cascade, protects linked records and suppor
   w.HTMLElement.prototype.scrollIntoView=()=>{}
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
   w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'))}
-  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+  w.eval(w.document.querySelector('body script').textContent.split('// Write one document')[0]+`
    var save=()=>{},syncLabel=()=>''
    const content=sample()
    const task=(id,subs=[])=>({...content.tasks[0],id,title:id,subs,status:1,open:true,notes:id+' note',due:''})
@@ -1331,7 +1331,7 @@ test('custom groups support task creation, moves, rename and removal within one 
   w.HTMLElement.prototype.scrollIntoView=()=>{}
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
   w.HTMLDialogElement.prototype.close=function(){this.open=false}
-  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+  w.eval(w.document.querySelector('body script').textContent.split('// Write one document')[0]+`
    var save=()=>{},syncLabel=()=>''
    const content=sample()
    content.tasks=[{...content.tasks[0],id:'old',status:2,subs:[]}]
@@ -1409,7 +1409,7 @@ test('drop onto another dashboard is atomic, remaps nested tasks, confirms exter
   w.HTMLElement.prototype.scrollIntoView=()=>{}
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
   w.HTMLDialogElement.prototype.close=function(){this.open=false}
-  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+  w.eval(w.document.querySelector('body script').textContent.split('// Write one document')[0]+`
    var save=()=>{},syncLabel=()=>''
    const sourceBoard=sample()
    const task=(id,extra={})=>({...sourceBoard.tasks[0],id,title:id,subs:[],due:'',...extra})
@@ -1477,7 +1477,7 @@ test('archive groups support an empty mobile board and keep original task state 
   w.HTMLElement.prototype.scrollIntoView=()=>{}
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
   w.HTMLDialogElement.prototype.close=function(){this.open=false}
-  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+  w.eval(w.document.querySelector('body script').textContent.split('// Write one document')[0]+`
    var save=()=>{},syncLabel=()=>''
    loadWorkspace(wrapDashboard(sample()))
    data.groups=[{id:'original',name:'Review'}]
@@ -1547,7 +1547,7 @@ test('document preview imports only confirmed edits into the selected dashboard 
   w.HTMLElement.prototype.scrollIntoView=()=>{}
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
   w.HTMLDialogElement.prototype.close=function(){this.open=false}
-  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+  w.eval(w.document.querySelector('body script').textContent.split('// Write one document')[0]+`
    var save=()=>{},syncLabel=()=>''
    loadWorkspace(wrapDashboard({...sample(),tasks:[]}))
    workspace.dashboards.push({id:'personal',name:'Personal',content:{...sample(),tasks:[]}})
@@ -1592,7 +1592,7 @@ test('sidebar category editing, reassignment of archived and nested tasks, last 
   w.HTMLElement.prototype.scrollIntoView=()=>{}
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
   w.HTMLDialogElement.prototype.close=function(){this.open=false}
-  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+  w.eval(w.document.querySelector('body script').textContent.split('// Write one document')[0]+`
    var save=()=>{},syncLabel=()=>''
    loadWorkspace(wrapDashboard(sample()))
    workspace.dashboards.push({id:'second',name:'Personal',content:sample()})
@@ -1649,7 +1649,7 @@ test('nested project inheritance, explicit override and resuming follow mode',as
   w.HTMLElement.prototype.scrollIntoView=()=>{}
   w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
   w.HTMLDialogElement.prototype.close=function(){this.open=false}
-  w.eval(w.document.querySelector('script').textContent.split('// Write one document')[0]+`
+  w.eval(w.document.querySelector('body script').textContent.split('// Write one document')[0]+`
    var save=()=>{};render=()=>{}
    loadWorkspace(wrapDashboard(sample()))
    data.tasks=data.tasks.slice(0,4)
@@ -1700,4 +1700,27 @@ test('read-only header matches the TASKMAN pixel logo and retains its viewing ba
  assert.ok(preview.includes(logo+'TASKMAN</span>'))
  assert.match(preview,/仅供浏览/)
  assert.doesNotMatch(preview,/Workspace/)
+})
+
+test('appearance follows this browser across views, including when storage is unavailable',async()=>{
+ const html=await (await call('me',undefined,undefined,'/')).text()
+ const theme=readFileSync('reader/theme.html','utf8')
+ assert.ok(html.includes(theme))
+ const dom=new JSDOM('<meta name="theme-color">'+theme+'<tm-theme></tm-theme>',{runScripts:'outside-only',url:'https://example.test/'})
+ const w=dom.window,d=w.document
+ try{
+  w.eval(d.querySelector('script[data-appearance]').textContent)
+  const button=d.querySelector('.themeToggle')
+  assert.equal(d.documentElement.dataset.theme,'dark')
+  assert.equal(button.getAttribute('aria-label'),'切换到浅色模式')
+  button.click()
+  assert.equal(w.localStorage.getItem('taskman.theme'),'light')
+  d.body.innerHTML='<tm-theme></tm-theme>'
+  assert.equal(d.querySelector('button').title,'切换到深色模式')
+  w.dispatchEvent(new w.StorageEvent('storage',{key:'taskman.theme',newValue:'dark'}))
+  assert.equal(d.documentElement.dataset.theme,'dark')
+  Object.defineProperty(w,'localStorage',{get(){throw Error('disabled')}})
+  d.querySelector('button').click()
+  assert.equal(d.documentElement.dataset.theme,'light')
+ }finally{w.close()}
 })
