@@ -2,27 +2,52 @@
 
 适用于已在 `/opt/taskman` 运行、已修复登录页的 v71 版，以及已安装账户功能的同版站点。主机需要 Bash、curl、flock、GNU coreutils、tar 和 Docker Compose。程序通过本机 443 端口和现有域名检查站点的 HTTPS 状态。这个工具只更新现有部署。
 
+已经安装更新器的主机直接执行 `taskman update`，然后用 `taskman version` 确认版本。
+
 第一次用 root 登录主机，确认网页没有待同步的修改，再执行以下命令。请在操作完成前保持 SSH 连接。
 
 ```bash
 d=$(mktemp -d) && cd "$d" &&
-curl -q -fsSL https://raw.githubusercontent.com/GeorgeChen0821/TASKMAN/v1.1.0/selfhost/taskman -o taskman &&
-echo '9e3fa3655c1acec9c426be1415acd9cd15a876aac1d675f58a6424eb330863ff  taskman' | sha256sum -c - &&
+curl -q -fsSL https://raw.githubusercontent.com/GeorgeChen0821/TASKMAN/v1.2.0/selfhost/taskman -o taskman &&
+echo 'bb71326ffcba1198299bc4e61f632000d87da4c9b1b15f1bf7f49cf6a99f8802  taskman' | sha256sum -c - &&
 bash taskman install
 ```
 
-首次安装将升级到 v1.1.0 并安装 `/usr/local/bin/taskman`。以后运行 `taskman update` 检查并安装本发布分支的最新版本，运行 `taskman version` 查看当前程序版本。同版本无需重启。升级时站点会短暂中断。
+首次安装将升级到 v1.2.0 并安装 `/usr/local/bin/taskman`。以后运行 `taskman update` 检查并安装本发布分支的最新版本，运行 `taskman version` 查看当前程序版本。同版本无需重启。升级时站点会短暂中断。
 
 更新器检查本地程序指纹，校验压缩包 SHA-256，沿用现有域名和 OAuth 回调。程序备份位于 `/opt/taskman/backup-*`，SQLite 在线备份位于原数据卷内的 `/data/backup-*.db`。更新器只重建 taskman 服务。若构建或健康检查失败，会尝试恢复原文件及本地旧镜像，保留数据库中的最新写入。若提示恢复失败，请保留备份，检查构建日志及 `docker compose -p taskman logs --tail=50 taskman`。不要删除数据卷。
 
 v1.1.0 可在左下角账户菜单修改用户名或密码。修改成功后所有设备均需重新登录，并重新授权 ChatGPT 连接。升级本身不会修改登录凭据。
 
-## 后续发布
+## v1.2.0 多账号与看板权限
 
-从本分支构建，始终保留示例域名及通用回调配置。勿打包生产目录。运行 `npm ci && npm test && npm run build && (cd reader && node build.mjs) && node selfhost/prepare.mjs` 后，在 selfhost 目录执行以下步骤，将示例版本替换为新版本号。
+升级后首次启动会在原 SQLite 数据库添加 `dashboards` 和 `dashboard_members` 两张表。旧看板按原工作空间归属，成员列表默认为空。原账号、密码、看板数据、MCP 授权、公开链接均保留。备份包含敏感数据，请限制访问。
+
+管理员在服务器上为每个人创建独立登录账号。以下示例把 `alice` 替换为希望创建的用户名，使用 1 至 32 位英文字母、数字、下划线或连字符。
 
 ```bash
-version=1.1.1
+cd /opt/taskman && docker compose -p taskman exec -T taskman node server.mjs create alice
+```
+
+生成的随机密码只显示一次。请私下交给对应用户，首次登录后在左下角账户菜单修改密码。当前没有开放自行注册。
+
+在 Dashboard 的「…」或「分享」中打开「成员权限」，输入已有用户名，选择角色并确认。成员登录后从侧栏「与我共享」进入。已打开的页面会在后台轮询，刷新可立即获取最新权限。服务器会逐次核对权限，撤销后旧页面也不能提交修改。已读到或自行保存的内容无法收回。
+
+| 角色 | 能做什么 |
+| --- | --- |
+| 浏览 | 查看本看板内容，包括归档、备注、参考图 |
+| 编辑 | 另可增删和修改任务、分组和分类 |
+| 管理 | 另可添加、变更或移除浏览和编辑成员 |
+| 所有者 | 另可任免管理者，重命名或删除看板，管理公开链接 |
+
+成员权限和免登录的「公开只读链接」分开管理。移除成员后如需彻底关闭公开访问，请同时停止该看板的公开链接。MCP 继续只访问授权账号自己的工作空间。删除看板会清除成员授权，即使撤销删除也要重新授权。恢复 JSON 备份会生成新的看板标识，不会恢复成员关系。
+
+## 后续发布
+
+从本分支构建，始终保留示例域名及通用回调配置。勿打包生产目录。运行 `npm ci && npm run build && (cd reader && node build.mjs) && node selfhost/prepare.mjs && node --test test.mjs selfhost/access.test.mjs` 后，在 selfhost 目录执行以下步骤，将示例版本替换为新版本号。
+
+```bash
+version=1.2.1
 printf '%s\n' "$version" > VERSION
 tar --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=644 -czf release/taskman.tar.gz VERSION server.mjs main.mjs viewer.mjs
 echo "$version $(sha256sum release/taskman.tar.gz | cut -d' ' -f1)" > release/latest

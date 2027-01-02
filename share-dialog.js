@@ -3,6 +3,7 @@ function shareDashboard(id){
  const board=workspace.dashboards.find(b=>b.id===id)
  if(!board)return
  modal('分享看板',`<div class="sharedName row">${I('LayoutDashboard')}<strong class="clip">${esc(board.name)}</strong></div>
+ ${hosted?`<button type="button" class="soft memberEntry" data-a="members:${id}">${I('Users')}成员权限 · 需登录</button><h3>公开只读链接</h3>`:''}
  <p>获得链接的任何人都能免登录浏览整个看板，包括后续更新。仅显示任务和子任务的名称、进度与截止日期，不含备注、图片和归档内容。</p>
  <div id="sharePanel" aria-live="polite"></div>`)
  const panel=$('#sharePanel')

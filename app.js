@@ -3,6 +3,9 @@
 const $=q=>document.querySelector(q), $$=q=>[...document.querySelectorAll(q)]
 const app=$('#app'),pop=$('#pop'),dlg=$('dialog'),msg=$('#msg')
 
+const hosted=document.body?.dataset?.selfHosted==='true'
+const teamRef=hosted?new URLSearchParams(location.search).get('team')||'':''
+let sharedBoards=[],teamRole='',teamOwner=''
 const accountName=decodeURIComponent(document.body?.dataset?.account||'我的账户')
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const I=name=>`<svg aria-hidden="true" viewBox="0 0 24 24">${icons[name]||''}</svg>`
@@ -170,13 +173,14 @@ function sidebar(){
  <div class="brand row">${deskPixel}<span class="grow">TASKMAN</span>${btn('panel','收起侧栏','PanelLeft')}</div>
  <button class="search" data-a="search" aria-keyshortcuts="Control+k Meta+k">${I('Search')}搜索任务</button>
  <div class="navscroll">
- <div class="section row between dashboardLabel"><button data-a="workspace">工作空间 ${I('ChevronRight')}</button>${btn('workspace','管理 Dashboard','Ellipsis')}</div>
+ ${teamRef?`<a class="nav sharedNav" href="/">${I('ArrowLeft')}我的工作空间</a>`:`<div class="section row between dashboardLabel"><button data-a="workspace">工作空间 ${I('ChevronRight')}</button>${btn('workspace','管理 Dashboard','Ellipsis')}</div>
  <div class="dashboards">
  ${workspace.dashboards.map(b=>`<div class="dashboardRow" data-sort-kind="boards" data-board="${b.id}">
    <button class="nav ${b===current&&scope==='all'?'on':''}" title="${esc(b.name)}" data-a="${b===current?'scope:all':'switch:'+b.id}">${I('LayoutDashboard')}<span class="clip">${esc(b.name)}</span></button>
    ${btn('boardMenu:'+b.id,b.name+' 的操作','Ellipsis','icon boardMenu')}
  </div>`).join('')}
- <button class="nav addDashboard" data-a="dashboard">${I('Plus')}新建 Dashboard</button></div>
+ <button class="nav addDashboard" data-a="dashboard">${I('Plus')}新建 Dashboard</button></div>`}
+ ${hosted?`<section ${sharedBoards.length?'':'hidden'}><div class="section row">与我共享</div><div id="sharedBoards">${sharedNav()}</div></section>`:''}
  <div class="section row dashboardScope"><span class="clip" title="${esc(current.name)}">${esc(current.name)} · 快捷视图</span></div>
  ${quickIds().map(k=>`<div data-sort-kind="quick">${nav(k,scopes[k][0],I(scopes[k][1]),count[k])}</div>`).join('')}
  <div class="projects"><div class="section row between">项目分类${btn('project','新建分类','Plus')}</div>
@@ -184,7 +188,7 @@ function sidebar(){
   ${nav(p.id,p.name,`<span class="sq" title="上下拖动排序" style="--t:${p.color}"></span>`,active().filter(t=>t.project===p.id).length)}
   ${btn('project:'+p.id,'编辑分类「'+p.name+'」','Ellipsis','icon editProject')}
  </div>`).join('')}</div></div>
- <button type="button" class="foot row" data-a="account" title="${esc(accountName)}" aria-expanded="false"><span class="avatar" aria-hidden="true">${esc([...accountName][0].toUpperCase())}</span><span class="grow clip"><b class="clip">${esc(accountName)}</b><small>个人工作区</small></span>${I('ChevronUp')}</button></aside>`
+ <button type="button" class="foot row" data-a="account" title="${esc(accountName)}" aria-expanded="false"><span class="avatar" aria-hidden="true">${esc([...accountName][0].toUpperCase())}</span><span class="grow clip"><b class="clip">${esc(accountName)}</b><small>${teamRef?'协作看板':'个人工作区'}</small></span>${I('ChevronUp')}</button></aside>`
 }
 function status(code,task){
  if(code===0)return `<span class="status muted" title="未分组">${I('Archive')}</span>`
@@ -478,6 +482,9 @@ app.addEventListener('keydown',e=>{
  e.preventDefault()
  resizeLane(h,e.key==='Enter'?null:h.parentElement.getBoundingClientRect().width+(e.key==='ArrowLeft'?-12:12),true)
 })
+app.addEventListener('focusin',e=>{
+ if(e.target.matches('.resizeLane'))e.target.setAttribute('aria-valuenow',e.target.parentElement.offsetWidth)
+})
 function board(tasks){
  const byDate=scope==='today',wide=wideIndex(tasks)
  return `<div style="--columns:${columnSizes(undefined,undefined,wide)}" class="board${byDate?' deadlineBoard':scope==='archive'?' archiveBoard':''}">${laneIds().map(i=>{
@@ -491,7 +498,7 @@ function board(tasks){
   const count=manage?`<button type="button" class="badge laneMenu" data-a="lane:${i}" aria-label="${esc(s)}，${group.length} 个任务，分组操作" title="分组操作">${group.length}${I('ChevronDown')}</button>`:`<span class="badge">${group.length}</span>`
   const add=byDate?'new:1:'+day([8,7,3,-1][i]):'new:'+i
   const icon=byDate?`<span class="status ${['muted','amber','red','red'][i]}">${I(i===3?'AlertCircle':'CalendarDays')}</span>`:status(i)
-  return `<section class="lane" data-index="${i}"><div class="resizeLane" role="separator" tabindex="0" aria-orientation="vertical" aria-valuemin="${min}" aria-valuemax="${max}" aria-label="调整${esc(s)}列宽" title="拖动调整列宽，双击恢复默认" onfocus="this.setAttribute('aria-valuenow',this.parentElement.offsetWidth)"></div><div class="laneHead row">${icon}<b class="clip laneGrip" tabindex="0" aria-label="${esc(s)}，拖动或按左右方向键调整分组顺序" title="${esc(s)} · 拖动调整分组顺序">${esc(s)}</b>${count}<span class="grow"></span>${toggle}${scope==='archive'?'':btn(add,'添加'+s+'任务','Plus')}</div>
+  return `<section class="lane" data-index="${i}"><div class="resizeLane" role="separator" tabindex="0" aria-orientation="vertical" aria-valuemin="${min}" aria-valuemax="${max}" aria-label="调整${esc(s)}列宽" title="拖动调整列宽，双击恢复默认"></div><div class="laneHead row">${icon}<b class="clip laneGrip" tabindex="0" aria-label="${esc(s)}，拖动或按左右方向键调整分组顺序" title="${esc(s)} · 拖动调整分组顺序">${esc(s)}</b>${count}<span class="grow"></span>${toggle}${scope==='archive'?'':btn(add,'添加'+s+'任务','Plus')}</div>
   ${i===wide?activeCards(group):group.map(t=>card(t)).join('')}${scope==='archive'?'':`<button class="outeradd" data-a="${add}">${I('Plus')}添加任务</button>`}</section>`
  }).join('')}${byDate?'':`<button type="button" class="addGroup" data-a="newGroup">${I('Plus')}新建分组</button>`}</div>`
 }
@@ -539,7 +546,7 @@ function render(){
  <div class="dashboardTitle"><button data-a="workspace" class="crumb" aria-label="切换 Dashboard">工作空间 ${I('ChevronRight')}${scope==='all'?'':`<span class="clip">${esc(current.name)}</span>${I('ChevronRight')}`}</button>
  <h1 class="clip" title="${esc(title)}">${esc(title)}</h1></div>${proj(scope)?btn('project:'+scope,'修改分类','Pencil'):''}
  <span class="grow"></span><span class="row saved" role="status">${syncLabel()}</span>
- <button class="soft shareButton" data-a="share:${current.id}" title="分享看板" aria-label="分享看板">${I('Share')}<span>分享</span></button>
+ ${teamRef?(teamRole==='manager'?'<button class="soft" data-a="members">'+I('Users')+'成员权限</button>':'<span class="memberBadge row">'+I(teamRole==='viewer'?'Eye':'Pencil')+roles[teamRole]+'</span>'):`<button class="soft shareButton" data-a="share:${current.id}" title="分享看板" aria-label="分享看板">${I('Share')}<span>分享</span></button>`}
  ${scope==='archive'?'':`<button class="primary" data-a="parseDoc">${I('FileText')}解析文档</button>`}</div>
  ${workspace.dashboards.length===1&&!data.tasks.length&&scope==='all'?`<div class="startCloud row">
  <span class="grow">从原看板迁移？在原页面的「设置」导出备份，再导入这里。</span>
@@ -551,6 +558,11 @@ function render(){
  ${view===1?`<span class="vline"></span>${btn('expandAll',all?'收起全部子任务':'展开全部子任务',all?'ChevronsDownUp':'ChevronsUpDown')}`:''}</div></div>
  ${filter!=='all'?`<div class="row" style="margin-top:12px"><button data-a="setfilter:all" class="action activeFilter">${filters[filter]} ${I('X')}</button></div>`:''}
  ${view===2?calendar(tasks):tasks.length||(!view&&filter==='all'&&(scope==='all'||scope==='today'||scope==='archive'||proj(scope)))?view===0?board(tasks):list(tasks):`<div class="empty">这里暂时没有任务<br><button class="action" data-a="scope:all">返回当前 Dashboard</button></div>`}</main>`
+ if(teamRef){
+  sharedControls()
+  $('.crumb').textContent='与我共享 · '+teamOwner
+  $('.crumb').title='返回我的工作空间'
+ }
  if(innerWidth>770&&boardLeft&&$('.board')&&oldBoard.className===$('.board').className)$('.board').scrollLeft=boardLeft
  if($('.board') && innerWidth<=770){
   const lanes=$$('.lane')
@@ -1042,6 +1054,7 @@ function taskLevel(owner){
  return (['','一','二','三','四','五','六','七','八','九','十'][depth]||depth)+'级任务'
 }
 function showTask(t,s=1,d='',context={}){
+ if(teamRole==='viewer')return viewTask(t)
  // A plain checklist item becomes a hidden task only after saving its details.
  const {source,trail=[]}=context
  let fresh=!t
@@ -1506,7 +1519,7 @@ function confirmBoardDeletion(id){
  const children=new Set(tasks.flatMap(t=>t.subs.filter(s=>s.taskId).map(s=>s.taskId)))
  const count=tasks.filter(t=>!children.has(t.id)).length
  const subs=tasks.reduce((sum,t)=>sum+t.subs.length,0)
- const note=workspace.dashboards.length===1?'删除后将新建空白「任务总览」，沿用当前分类。':'其他 Dashboard 不受影响。'
+ const note=(workspace.dashboards.length===1?'删除后将新建空白「任务总览」，沿用当前分类。':'其他 Dashboard 不受影响。')+(hosted?'该看板的成员授权会被移除。':'')
  modal('删除 Dashboard',`<p class="deleteSummary">确定删除「<strong>${esc(board.name)}</strong>」吗？</p>
  <p>将一并删除 ${count} 个主任务和 ${subs} 个子任务，包括已归档的内容。<br>${note}</p>`,
  ()=>removeDashboard(board),'确认删除',btn('export','导出工作空间备份','Download'))
@@ -1659,7 +1672,7 @@ $('#import').onchange=async e=>{
     workspace.dashboards.push(imported);activate(imported,true)
    })
   }else{
-   confirmAction('导入备份','将使用备份中的 '+incoming.dashboards.length+' 个 Dashboard 替换整个工作空间，已有分享链接将失效。建议先导出当前数据。',()=>{
+   confirmAction('导入备份','将使用备份中的 '+incoming.dashboards.length+' 个 Dashboard 替换整个工作空间，已有分享链接和成员授权将失效。建议先导出当前数据。',()=>{
     // Never publish a restored document at an older dashboard's shared URL.
     for(const board of incoming.dashboards){
      const selected=board.id===incoming.current
@@ -1840,14 +1853,18 @@ document.addEventListener('click',e=>{
  const [a,id,j]=el.dataset.a.split(':'),t=get(id)
  closeMenu()
  if(a==='account')return accountMenu(el)
+ if(teamRef&&a==='workspace'){location.href='/';return}
+ if(teamRef&&['example','dashboard','share','deleteBoard','copyTask','moveTask','settings','import'].includes(a))return
+ if(teamRole==='viewer'&&!['close','view','month','search','panel','scope','filter','sort','setfilter','setsort','expand','expandAll','openLane','shutLane','edit','sub','editAccount'].includes(a))return
  if(!asideVisible()&&a!=='panel'&&a!=='boardMenu'){drawer=false;app.classList.remove('drawer')}
  switch(a){
  case 'example':return confirmAction('载入示例','将添加一个独立的示例 Dashboard，保留你的任务。',()=>{
   const board={id:uid(),name:uniqueName('示例任务'),content:sample()}
   workspace.dashboards.push(board);activate(board,true)
  })
+ case 'members':if(hosted)return members(id);return
  case 'boardMenu':
-  menu(el,[['share:'+id,'分享看板','Share'],['dashboard:'+id,'重命名','Pencil'],null,['deleteBoard:'+id,'删除 Dashboard','Trash2']])
+  menu(el,[...(hosted?[['members:'+id,'成员权限','Users']]:[]),['share:'+id,'分享看板','Share'],['dashboard:'+id,'重命名','Pencil'],null,['deleteBoard:'+id,'删除 Dashboard','Trash2']])
   pop.querySelector('button').focus({preventScroll:true})
   return
  case 'share':return shareDashboard(id)
@@ -1885,7 +1902,7 @@ document.addEventListener('click',e=>{
  case 'lane':return menu(el,+id>=3?[['renameGroup:'+id,'重命名分组','Pencil'],['deleteGroup:'+id,'删除分组','Trash2']]:[['archiveLane','归档本组任务','Archive']])
  case 'openLane':case 'shutLane':results().filter(t=>laneFor(t)===+id).forEach(t=>t.open=a==='openLane'&&t.subs.length>0);break
  case 'archiveLane':{let ar=results().filter(t=>t.status===2);return confirmAction('归档已完成任务','将当前视图中的 '+ar.length+' 个已完成任务移入归档？',()=>ar.forEach(t=>t.archived=true))}
- case 'more':return menu(el,[['edit:'+id,'编辑详情','Pencil'],['moveTask:'+id,'移动到其他 Dashboard','ArrowRight'],['copyTask:'+id,'复制到其他 Dashboard','Copy'],null,['','移至分组'],...moveGroups(t).map(i=>['move:'+id+':'+i,groupName(i),i,taskGroup(t)===i]),null,['archive:'+id,t.archived?'取消归档':'归档任务',t.archived?'ArchiveRestore':'Archive'],['delete:'+id,'删除任务','Trash2']])
+ case 'more':return menu(el,[['edit:'+id,'编辑详情','Pencil'],...(teamRef?[]:[['moveTask:'+id,'移动到其他 Dashboard','ArrowRight'],['copyTask:'+id,'复制到其他 Dashboard','Copy']]),null,['','移至分组'],...moveGroups(t).map(i=>['move:'+id+':'+i,groupName(i),i,taskGroup(t)===i]),null,['archive:'+id,t.archived?'取消归档':'归档任务',t.archived?'ArchiveRestore':'Archive'],['delete:'+id,'删除任务','Trash2']])
  case 'moveTask':return chooseDashboard(t,true)
  case 'moveTo':return transferTask(t,j)
  case 'copyTask':return chooseDashboard(t)

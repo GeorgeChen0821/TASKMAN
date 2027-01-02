@@ -1,7 +1,7 @@
 import {createServer} from 'node:http'
 import {DatabaseSync,backup} from 'node:sqlite'
 import {randomBytes,createHash,scryptSync,timingSafeEqual} from 'node:crypto'
-import main from './main.mjs'
+import main,{deriveDeadlines,syncViews} from './main.mjs'
 import viewer from './viewer.mjs'
 process.umask(0o077)
 const origin='https://task.example.com'
@@ -14,6 +14,7 @@ db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS grants(k TEXT PRIMARY KEY,kind TEXT,owner TEXT,expires INTEGER,info TEXT);`)
 const run=(q,...a)=>db.prepare(q).run(...a)
 const get=(q,...a)=>db.prepare(q).get(...a)
+db.exec('PRAGMA foreign_keys=ON')
 const [action,name]=process.argv.slice(2)
 if(action==='backup'){
  await backup(db,'/data/backup-'+new Date().toISOString().replaceAll(':','-')+'.db')
@@ -25,22 +26,71 @@ if(action==='create'||action==='reset'||action==='revoke'){
  if(!!exists===(action==='create'))throw Error('Check username and action')
  const password=rand(),salt=rand()
  db.exec('BEGIN IMMEDIATE')
- if(action!=='revoke')run('INSERT OR REPLACE INTO users VALUES(?,?,?)',name,salt,scryptSync(password,salt,64))
+ if(action==='create')run('INSERT INTO users VALUES(?,?,?)',name,salt,scryptSync(password,salt,64))
+ if(action==='reset')run('UPDATE users SET salt=?,pw=? WHERE name=?',salt,scryptSync(password,salt,64),name)
  run('DELETE FROM grants WHERE owner=?',name)
  db.exec('COMMIT')
  if(action!=='revoke')console.log('TASKMAN '+name+' 登录密码（仅显示一次） '+password)
  process.exit()
 }
 if(action)throw Error('Unknown command')
+// Additive schema. Dashboard content remains in the owner's versioned document.
+// Board IDs are local to a workspace (in particular, every user can have "main").
+db.exec(`PRAGMA foreign_keys=ON;
+ CREATE TABLE IF NOT EXISTS dashboards(
+   ref TEXT PRIMARY KEY NOT NULL,
+   owner TEXT NOT NULL REFERENCES users(name) ON UPDATE CASCADE ON DELETE CASCADE,
+   local_id TEXT NOT NULL, title TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
+   UNIQUE(owner,local_id));
+ CREATE TABLE IF NOT EXISTS dashboard_members(
+   dashboard TEXT NOT NULL REFERENCES dashboards(ref) ON DELETE CASCADE,
+   member TEXT NOT NULL REFERENCES users(name) ON UPDATE CASCADE ON DELETE CASCADE,
+   role TEXT NOT NULL CHECK(role IN ('viewer','editor','manager')),
+   PRIMARY KEY(dashboard,member));
+ CREATE INDEX IF NOT EXISTS member_boards ON dashboard_members(member,dashboard);
+ CREATE TRIGGER IF NOT EXISTS member_renamed AFTER UPDATE OF member ON dashboard_members
+ BEGIN UPDATE dashboards SET revision=revision+1 WHERE ref=NEW.dashboard; END;`)
+const rows=(q,...a)=>db.prepare(q).all(...a)
+const workspaceKey=user=>'workspaces/'+user+'.json'
+function atomic(fn){
+ db.exec('BEGIN IMMEDIATE')
+ try{const result=fn();db.exec('COMMIT');return result}
+ catch(e){db.exec('ROLLBACK');throw e}
+}
+function indexBoards(owner,boards){
+ const ids=new Set()
+ for(const b of boards){
+  if(typeof b.id!=='string'||!/^[-a-zA-Z0-9_]{1,128}$/.test(b.id)||ids.has(b.id)||typeof b.name!=='string')throw Error('Invalid dashboard')
+  ids.add(b.id)
+  run(`INSERT INTO dashboards(ref,owner,local_id,title) VALUES(?,?,?,?)
+       ON CONFLICT(owner,local_id) DO UPDATE SET title=excluded.title`,rand(),owner,b.id,b.name)
+ }
+ for(const {local_id} of rows('SELECT local_id FROM dashboards WHERE owner=?',owner)){
+  if(!ids.has(local_id))run('DELETE FROM dashboards WHERE owner=? AND local_id=?',owner,local_id)
+ }
+}
+// Reconcile on restart as well as on all web and MCP writes. Never copy a
+// permission from a deleted dashboard to a new one with the same local ID.
+atomic(()=>{
+ for(const {name} of rows('SELECT name FROM users')){
+  const doc=get('SELECT body FROM objects WHERE k=?',workspaceKey(name))
+  indexBoards(name,doc?JSON.parse(doc.body).dashboards:[])
+ }
+})
 const bucket={
  head:k=>get('SELECT etag FROM objects WHERE k=?',k),
  get:k=>get('SELECT body,etag FROM objects WHERE k=?',k),
  put(k,body,{onlyIf}){
-  const etag=rand()
-  const result=onlyIf.etagDoesNotMatch==='*'
-   ?run('INSERT OR IGNORE INTO objects VALUES(?,?,?)',k,body,etag)
-   :run('UPDATE objects SET body=?,etag=? WHERE k=? AND etag=?',body,etag,k,onlyIf.etagMatches)
-  return result.changes?{etag}:null
+  return atomic(()=>{
+   const etag=rand()
+   const result=onlyIf.etagDoesNotMatch==='*'
+    ?run('INSERT OR IGNORE INTO objects VALUES(?,?,?)',k,body,etag)
+    :run('UPDATE objects SET body=?,etag=? WHERE k=? AND etag=?',body,etag,k,onlyIf.etagMatches)
+   if(!result.changes)return null
+   const match=/^workspaces\/([-a-zA-Z0-9_]+)\.json$/.exec(k)
+   if(match)indexBoards(match[1],JSON.parse(body).dashboards)
+   return {etag}
+  })
  }}
 const env={BUCKET:bucket,SHARE_READER_ORIGIN:origin,SHARE_WRITER:rand(),
  publish:(url,opts)=>viewer.fetch(new Request(url,opts),env)}
@@ -67,10 +117,10 @@ function page(title,body){
 }
 const attempts=new Map()
 setInterval(()=>attempts.clear(),60000).unref()
-function allowAttempt(key){
+function allowAttempt(key,limit=8){
  const n=(attempts.get(key)||0)+1
  attempts.set(key,n)
- return n<=8
+ return n<=limit
 }
 function passwordMatches(user,password){
  const candidate=scryptSync(password,user?.salt||rand(),64)
@@ -112,6 +162,111 @@ function changeAccount(owner,input){
   return err(503)
  }
  return new Response(null,{status:204,headers:{'Set-Cookie':cookie('',0)}})
+}
+const memberRoles=['viewer','editor','manager']
+function memberBoard(user,ref){
+ return get(`SELECT d.*,m.role,m.member FROM dashboards d JOIN dashboard_members m ON m.dashboard=d.ref
+   WHERE d.ref=? AND m.member=?`,ref,user)
+}
+function roster(user,p){
+ if(!p||typeof p!=='object'||!['list','set'].includes(p.action))return err()
+ const b=typeof p.ref==='string'?memberBoard(user,p.ref):
+  typeof p.id==='string'&&get("SELECT *, 'owner' AS role FROM dashboards WHERE owner=? AND local_id=?",user,p.id)
+ if(!b||!['owner','manager'].includes(b.role))return err(403)
+ if(p.action==='set'){
+  const {member,role}=p
+  if(p.revision!==b.revision||p.key!==b.ref)return err(409)
+  if(typeof member!=='string'||!/^[-a-zA-Z0-9_]{1,32}$/.test(member)||![...memberRoles,'remove'].includes(role))return err()
+  if(member===b.owner||member===user)return err(403)
+  const before=get('SELECT role FROM dashboard_members WHERE dashboard=? AND member=?',b.ref,member)
+  if(b.role==='manager'&&(role==='manager'||before?.role==='manager'))return err(403)
+  if(!allowAttempt('members:'+user,60))return err(429)
+  if(!get('SELECT 1 FROM users WHERE name=?',member))return err(404,'unknown_account')
+  if(role==='remove')run('DELETE FROM dashboard_members WHERE dashboard=? AND member=?',b.ref,member)
+  else run(`INSERT INTO dashboard_members VALUES(?,?,?) ON CONFLICT(dashboard,member)
+       DO UPDATE SET role=excluded.role`,b.ref,member,role)
+  run('UPDATE dashboards SET revision=revision+1 WHERE ref=?',b.ref)
+  b.revision++
+ }
+ return Response.json({owner:b.owner,title:b.title,key:b.ref,revision:b.revision,role:b.role,
+   members:rows('SELECT member,role FROM dashboard_members WHERE dashboard=? ORDER BY member COLLATE NOCASE',b.ref)})
+}
+async function collaboration(req,user){
+ if(req.method==='GET'){
+  const boards=rows(`SELECT d.ref,d.title,d.owner,m.role FROM dashboards d
+   JOIN dashboard_members m ON d.ref=m.dashboard WHERE m.member=? ORDER BY d.owner,d.title`,user)
+  return Response.json({boards})
+ }
+ if(req.method!=='POST'||req.headers.get('content-type')!=='application/json'||req.headers.get('sec-fetch-site')==='cross-site')return err(403)
+ const p=await req.json()
+ return atomic(()=>roster(user,p))
+}
+// Only accept fields that the existing renderer can safely use in attributes.
+function validContent(c){
+ const id=x=>typeof x==='string'&&/^[a-z0-9_-]{1,128}$/i.test(x)
+ const records=a=>Array.isArray(a)&&a.every(x=>id(x?.id))&&new Set(a.map(x=>x.id)).size===a.length
+ const date=x=>x&&(!x.due||typeof x.due==='string'&&/^\d{4}-\d\d-\d\d$/.test(x.due))&&
+   (!x.dueTime||typeof x.dueTime==='string'&&/^\d\d:\d\d$/.test(x.dueTime))
+ if(!records(c?.projects)||!c.projects.length||!records(c.tasks))return false
+ if(c.projects.some(p=>typeof p.name!=='string'||p.color!==undefined&&(typeof p.color!=='string'||!/^#[0-9a-f]{6}$/i.test(p.color))||p.icon!==undefined&&!id(p.icon)))return false
+ for(const a of [c.groups,c.archiveGroups])if(a!==undefined&&(!records(a)||a.some(g=>typeof g.name!=='string')))return false
+ const ids=new Set(c.tasks.map(t=>t.id)),parents=new Map()
+ for(const t of c.tasks){
+  if(typeof t.title!=='string'||typeof t.notes!=='string'||!Array.isArray(t.subs)||!date(t)||t.manualDeadline&&!date(t.manualDeadline)||
+     ![0,1,2].includes(t.status)||![0,1,2,3].includes(t.priority)||!c.projects.some(p=>p.id===t.project)||
+     !Array.isArray(t.images)||t.images.some(x=>typeof x!=='string'||!/^data:image\/(png|webp|jpeg);base64,[a-z0-9+/=]+$/i.test(x)))return false
+  for(const s of t.subs){
+   if(!date(s)||typeof s.name!=='string'||typeof s.done!=='boolean')return false
+   if(!s.taskId)continue
+   if(!ids.has(s.taskId)||parents.has(s.taskId))return false
+   parents.set(s.taskId,t.id)
+   let depth=0
+   for(let p=t.id;p;p=parents.get(p))if(p===s.taskId||++depth>100)return false
+  }
+ }
+ return c.peerLinks===undefined||Array.isArray(c.peerLinks)&&c.peerLinks.every(pair=>Array.isArray(pair)&&pair.length===2&&pair.every(i=>ids.has(i)))
+}
+// A collaborator receives one board only, never the owner's other boards,
+// settings, share tokens, or the owner's write precondition.
+// Changes to other dashboards must not conflict with an editor's open form.
+const teamVersion=(b,board)=>hash(JSON.stringify([b.ref,b.owner,b.member,b.role,board]))
+async function teamWorkspace(req,user,ref){
+ const write=req.method==='PUT'
+ if(!write&&req.method!=='GET')return err(405)
+ if(write&&(req.headers.get('content-type')!=='application/json'||req.headers.get('sec-fetch-site')==='cross-site'))return err(403)
+ const submitted=write?await req.json():null
+ const expected=req.headers.get('x-workspace-version')
+ // All authorization and updates happen synchronously in one SQLite transaction.
+ const result=atomic(()=>{
+  const b=memberBoard(user,ref)
+  if(!b||write&&b.role==='viewer')return err(403)
+  const path=workspaceKey(b.owner),doc=bucket.get(path)
+  if(!doc)return err(403)
+  const work=JSON.parse(doc.body),board=work.dashboards.find(x=>x.id===b.local_id)
+  if(!board)return err(403)
+  const version=teamVersion(b,board)
+  const headers={'X-Workspace-Version':version,'X-Board-Role':b.role,'X-Board-Owner':b.owner}
+  if(!write&&expected===version)return new Response(null,{status:304,headers})
+  if(!write){
+   if(!validContent(board.content))return err(422,'invalid_board')
+   deriveDeadlines(board.content.tasks)
+   return Response.json({version:2,current:board.id,dashboards:[{id:board.id,name:board.name,content:board.content}]},{headers})
+  }
+  if(!expected)return err(428)
+  if(expected!==version)return err(409)
+  const next=submitted?.dashboards?.[0]
+  if(submitted?.version!==2||!Array.isArray(submitted.dashboards)||submitted.dashboards.length!==1||
+    submitted.current!==board.id||next?.id!==board.id||next.name!==board.name||!validContent(next.content))return err(400)
+  deriveDeadlines(next.content.tasks)
+  board.content=next.content
+  const body=JSON.stringify(work)
+  if(body.length>2450000)return err(413)
+  const etag=rand()
+  if(!run('UPDATE objects SET body=?,etag=? WHERE k=? AND etag=?',body,etag,path,doc.etag).changes)return err(409)
+  return {path,version:teamVersion(b,board)}
+ })
+ if(result instanceof Response)return result
+ return Response.json({version:result.version,shared:await syncViews(env,result.path)})
 }
 const redirects=['https://chatgpt.com/connector_platform_oauth_redirect','https://chat.openai.com/aip/g-oauth/redirect']
 const scope='tasks',resource=origin+'/mcp'
@@ -164,6 +319,8 @@ async function route(req){
    return page(path==='/login'&&url.searchParams.get('updated')==='1'?'账号已更新，请重新登录':'登录工作区','<form method=post><label>账号<input name=user autocomplete=username required></label><label>密码<input type=password name=password autocomplete=current-password required></label><button>登录</button></form>')
   }
   if(!user)return err(401)
+  if(path==='/api/collaboration')return collaboration(req,user)
+  if(path==='/api/workspace'&&url.searchParams.has('team'))return teamWorkspace(req,user,url.searchParams.get('team'))
   if(path==='/api/account'){
    if(!post||h.get('content-type')!=='application/json'||h.get('sec-fetch-site')==='cross-site')return err(403)
    return changeAccount(user,await req.json())
@@ -183,7 +340,15 @@ async function route(req){
  for(const k of ['content-type','x-workspace-version','origin','sec-fetch-site'])if(h.has(k))headers.set(k,h.get(k))
  headers.set('oai-authenticated-user-id',owner)
  headers.set('oai-authenticated-user-full-name',owner)
- return main.fetch(new Request(req.url,{method,headers,body:req.body,duplex:'half'}),env)
+ const pageResponse=await main.fetch(new Request(req.url,{method,headers,body:req.body,duplex:'half'}),env)
+ if(path!=='/'||!pageResponse.ok)return pageResponse
+ // Only the application bundle may run scripts, including when displaying
+ // data supplied by another account.
+ const nonce=rand()
+ const html=(await pageResponse.text()).replace('<script>',`<script nonce="${nonce}">`)
+ const policy=pageResponse.headers.get('Content-Security-Policy')
+ pageResponse.headers.set('Content-Security-Policy',policy.replace("script-src 'unsafe-inline' 'self'",`script-src 'nonce-${nonce}'`))
+ return new Response(html,{headers:pageResponse.headers})
 }
 createServer(async(req,res)=>{
  res.setHeader('Cache-Control','private, no-store')
@@ -203,4 +368,4 @@ createServer(async(req,res)=>{
   res.writeHead(r.status,Object.fromEntries(r.headers))
   res.end(Buffer.from(await r.arrayBuffer()))
  }catch(e){res.writeHead(e instanceof SyntaxError?400:500).end()}
-}).listen(3187,process.env.BIND||'0.0.0.0')
+}).listen(Number(process.env.PORT||3187),process.env.BIND||'0.0.0.0')

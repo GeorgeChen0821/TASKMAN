@@ -627,3 +627,20 @@ dialog:has(.projectRemoval) .primary:hover{background:#a32130}
 .accountForm .accountNotice{padding:10px 12px;background:#f3f6ee;border-radius:8px;color:#495736}
 .accountForm button:disabled{opacity:.65;cursor:wait}
 @media(max-width:600px){.accountForm .field{font-size:16px}}
+
+/* Private collaboration */
+.sharedNav{text-decoration:none;min-height:44px}
+.sharedNav .grow small{display:block;color:var(--muted);font-size:11px;line-height:1.35}
+.permissions .field{margin:0;min-width:0}
+.permissions select.field{width:85px;flex:none}
+.permissions .accessAdd{margin:18px 0}
+.accessAdd input.field{width:0}
+.accessAdd .primary{padding:10px 15px}
+.accessRow{padding:10px 0;min-height:54px;width:100%;border-top:1px solid var(--line);text-align:left;overflow-wrap:anywhere}
+.accessRow small,.accessRow svg{color:#697282}
+.accessRow button.danger:hover svg{color:#c33737}
+.viewNote{white-space:pre-wrap;overflow-wrap:anywhere}
+.viewNote img{display:block}
+dialog .memberEntry{width:100%;margin:12px 0}
+.heading .memberBadge{color:var(--accent);white-space:nowrap;gap:6px;font-size:13px}
+@media(max-width:480px){.permissions select.field{width:73px;padding:7px}.accessAdd{gap:6px}.accessAdd .primary{padding:10px}.permissions input.field{padding:8px;font-size:13px}}

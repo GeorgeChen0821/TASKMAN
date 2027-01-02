@@ -1,5 +1,6 @@
 // Write one document at a time and never replace a newer cloud revision.
-const endpoint='/api/workspace'
+const team=typeof teamRef==='string'&&teamRef
+const endpoint='/api/workspace'+(team?'?team='+encodeURIComponent(team):'')
 let revision,base,pending=null,writing=false,reading=false,problem='',generation=0
 const bar=document.createElement('div')
 bar.id='syncBar'
@@ -36,8 +37,9 @@ function paintSync(saved=false){
   else refresh()
  }
 }
-const conflict='另一台设备已更新，当前改动尚未上传。'
+const conflict=team?'该看板有新改动，请先导出未同步的修改，再载入最新版本。':'另一台设备已更新，当前改动尚未上传。'
 function save(){
+ if(team&&teamRole==='viewer')return
  const raw=JSON.stringify(workspace)
  if(raw===(pending??base))return
  pending=raw
@@ -51,6 +53,7 @@ async function flush(){
   while(pending!==null){
    const body=pending
    const res=await fetch(endpoint,{method:'PUT',body,headers:{'Content-Type':'application/json','X-Workspace-Version':revision},signal:AbortSignal.timeout(25000)})
+   if(team&&res.status===403){problem='权限已变更，无法保存。请先导出未同步的修改，再返回工作空间。';break}
    if(res.status===409){problem=conflict;break}
    if(res.status===413){problem='工作空间过大，请减少参考图后重试。';break}
    if(!res.ok)throw Error()
@@ -75,12 +78,22 @@ async function refresh(){
    app.innerHTML='<div class="waiting"><a class="primary" href="/signin-with-chatgpt?return_to=%2F" target="_top">登录 TASKMAN</a></div>'
    return
   }
+  if(team&&(res.status===403||res.status===401)){
+   workspace=null;current=null;data=null;problem=''
+   app.innerHTML='<div class="waiting">登录已过期或无权访问该看板。<a class="primary" href="/">返回我的工作空间</a></div>'
+   return
+  }
   if(res.status===304){problem='';return}
   if(!res.ok)throw Error()
   const incoming=await res.json(),next=res.headers.get('X-Workspace-Version')
   if(!next)throw Error()
   if(started!==generation||!available())return
   if(incoming===null&&workspace){problem=conflict;return}
+  if(team){
+   teamRole=res.headers.get('X-Board-Role')
+   teamOwner=res.headers.get('X-Board-Owner')
+   if(!['viewer','editor','manager'].includes(teamRole))throw Error()
+  }
   const value=incoming??wrapDashboard({...sample(),tasks:[]})
   loadWorkspace(value,current?.id??value.current)
   if(!proj(scope)&&!scopes[scope])scope='all'
@@ -93,7 +106,8 @@ async function refresh(){
   }else if(started===generation)problem='暂时无法连接云端。'
  }finally{reading=false;paintSync()}
 }
-function resume(){if(pending!==null)flush();else refresh()}
+if(typeof hosted!=='undefined'&&hosted)refreshShared()
+function resume(){if(typeof hosted!=='undefined'&&hosted)refreshShared();if(pending!==null)flush();else refresh()}
 window.addEventListener('online',resume)
 window.addEventListener('beforeunload',e=>{if(pending!==null){e.preventDefault();e.returnValue=true}})
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resume()})
