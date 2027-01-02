@@ -55,6 +55,7 @@ else
     cf2a0809ea383cd7fbd5735a8cfd021fea8dbb8589266426e9e83d950eaf58b6:31e9f1c01c97cade46b0d6d33fc67b184f45054e1aa306e0cbceeafab9ec4de4) old=1.3.0 ;;
     540718d50fd6184bcbb11d40aeb48f831eba9e7a83937b8be6a99212e46f4b20:31e9f1c01c97cade46b0d6d33fc67b184f45054e1aa306e0cbceeafab9ec4de4) old=1.3.1 ;;
     540718d50fd6184bcbb11d40aeb48f831eba9e7a83937b8be6a99212e46f4b20:2fe0d6015ef79dbadd5c11fed9f2fa4bb848e735351974071c9a4cb22c7e81a1) old=1.3.2 ;;
+    540718d50fd6184bcbb11d40aeb48f831eba9e7a83937b8be6a99212e46f4b20:69bb437a06f611943ce81338e6116da00351de65c5e374e4cc95795d84384234) old=1.3.3 ;;
     *) die '未识别的程序版本或本地改动，未覆盖。' ;;
   esac
   [[ $(digest viewer.mjs) == ffcf7fbd7ffd7b01f05af79882747e97601a77dbb0cf6b4b511d092adfdb84b6 ]] || die '分享模块有本地改动，未覆盖。'
@@ -87,8 +88,8 @@ cleanup(){
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 if [[ $action == install ]]; then
-  next=1.3.2
-  sha=00bd3707dae4cafdd84262e2c2ea426baffc4b9421d3b5f29743b12b5cff5595
+  next=1.3.3
+  sha=8863796a03d8a81fcf7ced48d257474cef7cf7fee62132bfb2e1df4b09ef7681
 else
   download "$base/taskman-updates/selfhost/release/latest" "$tmp/latest"
   read -r next sha < "$tmp/latest"

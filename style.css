@@ -260,6 +260,7 @@ dialog form:has(#lines) footer{margin-top:18px}
  dialog .field[name=title]{font-size:20px}
 }
 dialog :focus-visible{outline-color:#5e872b}
+dialog > form > header[autofocus][tabindex="-1"]:focus{outline:none}
 dialog .soft{background:#fff;border-color:#dce0e5;color:#363c47}
 dialog .action,dialog .inneradd{color:#555e6a}
 dialog .lime,dialog .inneradd:hover{color:#466d15}
