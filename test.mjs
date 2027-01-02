@@ -941,6 +941,7 @@ test('mobile and desktop sidebar search, sorting and selected board share contro
    let copied=''
    const url='https://example.test/#test'
    const requests=[]
+   w.innerWidth=desktop?1366:390
    w.matchMedia=()=>({matches:desktop})
    w.structuredClone=structuredClone
    w.AbortSignal=AbortSignal
@@ -976,6 +977,9 @@ test('mobile and desktop sidebar search, sorting and selected board share contro
    q('#pop [data-a="setsort:urgent"]').click()
    w.document.body.dispatchEvent(new w.KeyboardEvent('keydown',{key:'k',bubbles:true,ctrlKey:desktop,metaKey:!desktop}))
    const input=q('#dialog [name=query]')
+   assert.equal(w.document.activeElement===input,desktop)
+   input.focus()
+   assert.equal(w.document.activeElement,input)
    const matches=()=>[...w.document.querySelectorAll('#matches button')].map(b=>b.dataset.a)
    assert.deepEqual(matches(),['edit:other','edit:root','edit:art','edit:clip','edit:video'])
    input.value='abc'

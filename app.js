@@ -625,6 +625,7 @@ function editAccount(focus){
   form.reset()
   form.remove()
  },{once:true})
+ if(manualDialogFocus())return
  form.elements[focus].focus()
  form.elements[focus].select()
 }
@@ -663,16 +664,21 @@ function menu(el,items){
 const options=(items,selected)=>items.map(([k,v])=>`<option value="${k}" ${k==selected?'selected':''}>${esc(v)}</option>`).join('')
 const field=(label,content)=>`<label class="grow">${label}${content}</label>`
 const textField=(name,val,placeholder='',type='text',req='')=>`<input type="${type}" class="field" name="${name}" value="${esc(val)}" placeholder="${placeholder}" ${req}>`
+// Avoid opening the soft keyboard on phones, including landscape orientation.
+const manualDialogFocus=()=>window.innerWidth<=770||
+ (window.navigator?.maxTouchPoints>0&&window.matchMedia?.('(pointer: coarse)').matches)
 function modal(title,html,submit,saveTitle='保存',left='',tools='',panel=dlg){
  clearPeerHighlight()
  closeMenu()
  panel.setAttribute('aria-label',title)
- panel.innerHTML=`<form><header class="row between">${tools||'<h2>'+esc(title)+'</h2>'}${btn('close','关闭','X')}</header>${html}<div id="${panel===dlg?'error':'nestedError'}" class="red"></div>
+ const manual=manualDialogFocus()
+ panel.innerHTML=`<form><header class="row between"${manual?' tabindex="-1" autofocus':''}>${tools||'<h2>'+esc(title)+'</h2>'}${btn('close','关闭','X')}</header>${html}<div id="${panel===dlg?'error':'nestedError'}" class="red"></div>
  ${submit?`<footer>${left}<div class="grow"></div><button type="button" class="soft" data-a="close">取消</button><button class="primary">${saveTitle}</button></footer>`:''}</form>`
  panel.querySelector('form').onsubmit=e=>{e.preventDefault();if(submit)submit(Object.fromEntries(new FormData(e.target)))}
  if(!panel.open)panel.showModal()
  panel.scrollTop=0
- panel.querySelector('input:not([type=hidden])')?.focus()
+ if(manual)panel.querySelector('header')?.focus({preventScroll:true})
+ else panel.querySelector('input:not([type=hidden])')?.focus()
 }
 function fail(t){if(!dlg.open){toast(t);return}$('#error').textContent=t;$('#error').scrollIntoView({block:'nearest'})}
 function commit(tip,undo=false,duration){
@@ -1010,7 +1016,7 @@ function initPeers(form,a,owner,source,selected){
    }
   }
   filterPeers()
-  input.focus({preventScroll:true})
+  if(!manualDialogFocus())input.focus({preventScroll:true})
   section.scrollIntoView({block:'nearest'})
  }
 }
@@ -1543,7 +1549,7 @@ function editDashboard(board){
    commit(creating?'已创建 Dashboard':'名称已更新')
    if(creating){window.scrollTo(0,0);$('.dashboards .on')?.scrollIntoView({block:'nearest'})}
   },creating?'创建并打开':'保存')
- if(board)dlg.querySelector('[name=name]').select()
+ if(board&&!manualDialogFocus())dlg.querySelector('[name=name]').select()
 }
 function editProject(p){
  const color=p?.color||colors[data.projects.length%colors.length]
